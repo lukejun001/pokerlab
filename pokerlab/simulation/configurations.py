@@ -13,7 +13,8 @@ import yaml
 from pokerlab.engine.observations import GameInfo
 from pokerlab.engine.rake import RakeConfig
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
+# Presets ship inside the package (package data), so they work from any install.
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
 
 MIXED_LINEUP = [
     {"type": "Experimental", "id": "Hero"},
@@ -52,6 +53,7 @@ class SimulationConfig:
     strict: bool = False  # raise on agent errors instead of substituting check/fold
     history_window: int = 10  # previous public hand records passed to agents
     hand_log: bool = False  # write every hand to JSONL
+    collect_profiles: bool = False  # build per-agent PlayerProfiles (see pokerlab.history.profiles)
     output_dir: str = "results"
     lineup: list[dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(MIXED_LINEUP))
 
@@ -136,7 +138,7 @@ def load_config(name_or_path: str | None = None, overrides: dict[str, Any] | Non
     data: dict[str, Any] = {}
     if name_or_path:
         path = resolve_config_path(name_or_path)
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         data = json.loads(text) if path.suffix == ".json" else (yaml.safe_load(text) or {})
         data.setdefault("name", path.stem)
     for key, value in (overrides or {}).items():

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
+
+import yaml
 
 from pokerlab.analysis.reporting import agent_table, default_output_dir, export, render_report
 from pokerlab.simulation.batch import run_batch
@@ -23,7 +26,9 @@ SUITE = [
 def _overrides(args: argparse.Namespace) -> dict:
     rake = {}
     if args.rake is not None:
-        rake["percentage"] = args.rake / 100 if args.rake >= 1 else args.rake
+        if not 0 <= args.rake <= 100:
+            raise SystemExit(f"--rake {args.rake}: give a percentage between 0 and 100, e.g. 4 for 4%")
+        rake["percentage"] = args.rake / 100
     if args.rake_cap is not None:
         rake["cap"] = None if args.rake_cap < 0 else args.rake_cap
     overrides = {
@@ -65,7 +70,7 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--big-blind", type=int)
     p.add_argument("--stack-bb", type=float, help="starting stack in big blinds")
     p.add_argument("--seats", choices=["fixed", "rotate", "shuffle"], help="seat assignment per chunk")
-    p.add_argument("--rake", type=float, help="rake percentage, e.g. 4 or 0.04")
+    p.add_argument("--rake", type=float, help="rake percentage: 4 = 4%%, 0.5 = 0.5%%")
     p.add_argument("--rake-cap", type=int, help="rake cap in chips (-1 = uncapped)")
     p.add_argument("--strategy", help="experimental agent strategy: equity | archetype:TAG | module:Class")
     p.add_argument("--out", help="output directory (default results/<name>_<timestamp>)")
@@ -130,6 +135,57 @@ def cmd_presets(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_profile(args: argparse.Namespace) -> int:
+    from pokerlab.history.phh import ImportReport, load_hands
+    from pokerlab.history.profiles import ProfileSet
+    from pokerlab.history.report import render_import, render_profiles
+
+    report = ImportReport()
+    started = time.perf_counter()
+    print(f"Importing {', '.join(args.paths)} ...", file=sys.stderr)
+    profiles = ProfileSet().add_all(load_hands(args.paths, report))
+    print(f"  done in {time.perf_counter() - started:.0f}s", file=sys.stderr)
+    print(render_import(report))
+    if not report.hands:
+        return 1
+    print()
+    print(render_profiles(profiles, args.min_hands, args.top))
+    out = Path(args.out) if args.out else Path("results") / f"profiles_{time.strftime('%Y%m%d_%H%M%S')}.json"
+    profiles.save(out, sources=args.paths)
+    print(f"\nProfiles written to {out} (next: python -m pokerlab fit {out})")
+    return 0
+
+
+def cmd_fit(args: argparse.Namespace) -> int:
+    from pokerlab.history.fitting import fit_table, table_config
+    from pokerlab.history.profiles import ProfileSet
+    from pokerlab.history.report import render_fit
+
+    profiles = ProfileSet.load(args.profiles)
+    if args.players:
+        players = [name.strip() for name in args.players.split(",") if name.strip()]
+    else:
+        seats = 9 - args.hero
+        players = [p.name for p in profiles.ranked(args.min_hands)][: min(args.top, seats)]
+        if not players:
+            print(f"no player has {args.min_hands:,}+ hands; lower --min-hands or name --players", file=sys.stderr)
+            return 1
+    print(f"Fitting {', '.join(players)}{' + Hero' if args.hero else ''}: "
+          f"{args.iterations} calibration runs of {args.hands:,} hands, then a check run", file=sys.stderr)
+    fit = fit_table(profiles, players, hero=args.hero, hands=args.hands, iterations=args.iterations,
+                    seed=args.seed, workers=args.workers, progress=lambda line: print(line, file=sys.stderr))
+    print(render_fit(fit))
+    out = Path(args.out) if args.out else Path("results") / f"{args.name}_{time.strftime('%Y%m%d_%H%M%S')}.yaml"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    header = (f"# Fitted from {args.profiles}: {', '.join(players)}.\n"
+              f"# Check-run mean error {100 * fit.history[-1]:.1f} percentage points. Run it with:\n"
+              f"#   python -m pokerlab simulate --config {out.as_posix()}\n")
+    out.write_text(header + yaml.safe_dump(table_config(fit, name=args.name), sort_keys=False), encoding="utf-8")
+    print(f"\nTable config written to {out}")
+    print(f"Run it: python -m pokerlab simulate --config {out.as_posix()}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pokerlab", description="Offline No-Limit Hold'em AI simulation lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -137,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     sim = sub.add_parser("simulate", help="run one experiment")
     source = sim.add_mutually_exclusive_group()
     source.add_argument("--config", help="path to a YAML/JSON config")
-    source.add_argument("--preset", help="name of a config in configs/ (see `presets`)")
+    source.add_argument("--preset", help="name of a bundled preset in pokerlab/configs/ (see `presets`)")
     _add_run_options(sim)
     sim.set_defaults(func=cmd_simulate)
 
@@ -145,6 +201,28 @@ def main(argv: list[str] | None = None) -> int:
     _add_run_options(suite)
     suite.add_argument("--verbose", action="store_true", help="print the full report for each experiment")
     suite.set_defaults(func=cmd_suite)
+
+    prof = sub.add_parser("profile", help="import PHH hand histories and measure every player")
+    prof.add_argument("paths", nargs="+", help=".phh/.phhs files or directories (searched recursively)")
+    prof.add_argument("--out", help="profiles JSON (default results/profiles_<timestamp>.json)")
+    prof.add_argument("--min-hands", type=int, default=100, help="hide players with fewer hands")
+    prof.add_argument("--top", type=int, default=25, help="players to show")
+    prof.set_defaults(func=cmd_profile)
+
+    fit = sub.add_parser("fit", help="fit Profile agents to players and write a table config")
+    fit.add_argument("profiles", help="profiles JSON written by `pokerlab profile`")
+    fit.add_argument("--players", help="comma-separated player names (default: most hands first)")
+    fit.add_argument("--top", type=int, default=5, help="players to seat when --players is not given")
+    fit.add_argument("--min-hands", type=int, default=500, help="minimum hands for automatic selection")
+    fit.add_argument("--hero", action=argparse.BooleanOptionalAction, default=True,
+                     help="seat the experimental agent too (default on)")
+    fit.add_argument("--hands", type=int, default=4000, help="hands per calibration run")
+    fit.add_argument("--iterations", type=int, default=5, help="calibration runs")
+    fit.add_argument("--seed", type=int, default=7)
+    fit.add_argument("--workers", type=int, default=0, help="parallel processes (0 = all cores)")
+    fit.add_argument("--name", default="fitted_table", help="experiment name in the config")
+    fit.add_argument("--out", help="table config YAML (default results/<name>_<timestamp>.yaml)")
+    fit.set_defaults(func=cmd_fit)
 
     presets = sub.add_parser("presets", help="list ready-made experiment configs")
     presets.set_defaults(func=cmd_presets)

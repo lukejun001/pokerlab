@@ -19,6 +19,9 @@ class Agent(ABC):
 
     ``agent_id`` names this seat's player in reports (e.g. ``TAG_2``);
     ``archetype`` groups agents of the same kind.
+
+    The controller builds a fresh agent, with a chunk-specific seed, at the
+    start of every simulation chunk, so per-run state can live in ``__init__``.
     """
 
     archetype: str = "Agent"
@@ -27,10 +30,6 @@ class Agent(ABC):
         self.agent_id = agent_id or self.archetype
         self.params = params
         self.rng = random.Random(seed)
-
-    def reset(self, seed: int | str) -> None:
-        """Called at the start of every independent simulation chunk."""
-        self.rng.seed(seed)
 
     @abstractmethod
     def act(self, observation: Observation) -> Action: ...

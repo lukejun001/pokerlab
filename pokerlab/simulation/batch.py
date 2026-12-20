@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pokerlab.analysis.statistics import StatsCollector
+from pokerlab.history.profiles import ProfileSet
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.simulation.controller import ChunkResult, run_chunk
 
@@ -30,6 +31,7 @@ class BatchResult:
     workers: int
     chunks: int
     chunk_lineups: list[dict[int, str]]
+    profiles: ProfileSet | None = None  # when config.collect_profiles
 
     @property
     def hands(self) -> int:
@@ -54,6 +56,7 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
 
     stats = StatsCollector(big_blind=config.big_blind)
     lineups: list[dict[int, str]] = []
+    profiles = ProfileSet() if config.collect_profiles else None
     started = time.perf_counter()
     done_hands = 0
     last_report = 0.0
@@ -61,6 +64,8 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
     def absorb(result: ChunkResult) -> None:
         nonlocal done_hands, last_report
         stats.merge(result.stats)
+        if profiles is not None and result.profiles is not None:
+            profiles.merge(result.profiles)
         lineups.append(result.seat_agents)
         done_hands += result.hands
         now = time.perf_counter()
@@ -97,4 +102,5 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         workers=workers,
         chunks=len(plan),
         chunk_lineups=lineups,
+        profiles=profiles,
     )

@@ -139,7 +139,7 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
             lines.append("Note: the 95% interval includes 0 bb/100; this win rate is not distinguishable from break-even.")
 
     lines += ["", "ALL AGENTS (sorted by net bb/100)", ""]
-    header = f"{'agent':<16}{'hands':>9}{'net bb/100':>12}{'±95%':>8}{'gross':>9}{'rake':>7}{'VPIP':>7}{'PFR':>7}{'3B':>7}{'F3B':>7}{'AFq':>7}{'WTSD':>7}{'inval':>7}"
+    header = f"{'agent':<16}{'hands':>9}{'net bb/100':>12}{'+/-95%':>8}{'gross':>9}{'rake':>7}{'VPIP':>7}{'PFR':>7}{'3B':>7}{'F3B':>7}{'AFq':>7}{'WTSD':>7}{'inval':>7}"
     lines.append(header)
     lines.append("-" * len(header))
     for _, r in agents.iterrows():
@@ -156,13 +156,13 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
         positions = positions[positions.agent == hero]
         if not positions.empty:
             positions = positions.assign(order=positions.position.map(POSITION_ORDER.index)).sort_values("order")
-            lines += ["", f"{hero} BY POSITION", f"{'position':<10}{'hands':>9}{'net bb/100':>12}{'±95%':>9}"]
+            lines += ["", f"{hero} BY POSITION", f"{'position':<10}{'hands':>9}{'net bb/100':>12}{'+/-95%':>9}"]
             for _, r in positions.iterrows():
                 lines.append(f"{r['position']:<10}{r['hands']:>9,}{r['net_bb100']:>+12.1f}{1.96 * r['bb100_std_error']:>9.1f}")
         if cfg.seat_assignment != "fixed":
             seats = bucket_table(result, "by_seat", "seat")
             seats = seats[seats.agent == hero].sort_values("seat")
-            lines += ["", f"{hero} BY SEAT", f"{'seat':<10}{'hands':>9}{'net bb/100':>12}{'±95%':>9}"]
+            lines += ["", f"{hero} BY SEAT", f"{'seat':<10}{'hands':>9}{'net bb/100':>12}{'+/-95%':>9}"]
             for _, r in seats.iterrows():
                 lines.append(f"{int(r['seat']):<10}{r['hands']:>9,}{r['net_bb100']:>+12.1f}{1.96 * r['bb100_std_error']:>9.1f}")
 
@@ -191,16 +191,16 @@ def export(result: BatchResult, out_dir: str | Path) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     agents = agent_table(result)
-    agents.to_csv(out / "agents.csv", index=False)
-    bucket_table(result, "by_position", "position").to_csv(out / "positions.csv", index=False)
-    bucket_table(result, "by_seat", "seat").to_csv(out / "seats.csv", index=False)
+    agents.to_csv(out / "agents.csv", index=False, encoding="utf-8")
+    bucket_table(result, "by_position", "position").to_csv(out / "positions.csv", index=False, encoding="utf-8")
+    bucket_table(result, "by_seat", "seat").to_csv(out / "seats.csv", index=False, encoding="utf-8")
     summary = {
         "table": table_summary(result),
         "agents": agents.to_dict(orient="records"),
         "chunk_lineups": result.chunk_lineups[:50],
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
-    (out / "config.yaml").write_text(yaml.safe_dump(result.config.to_dict(), sort_keys=False))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+    (out / "config.yaml").write_text(yaml.safe_dump(result.config.to_dict(), sort_keys=False), encoding="utf-8")
     return out
 
 

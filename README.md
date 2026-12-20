@@ -11,7 +11,9 @@ whole-hand rake caps, batch execution, statistics and reports.
 
 ## Install
 
-Python 3.11 or newer.
+Python 3.11 or newer. The commands below use macOS/Linux paths; on Windows
+replace `.venv/bin/` with `.venv\Scripts\` (for example
+`.venv\Scripts\python -m pokerlab presets`) and use `python` instead of `python3`.
 
 ```bash
 python3 -m venv .venv
@@ -28,7 +30,7 @@ python3 -m venv .venv
 ```
 
 ```bash
-.venv/bin/python -m pokerlab simulate --config configs/default.yaml
+.venv/bin/python -m pokerlab simulate --config pokerlab/configs/default.yaml
 ```
 
 ```bash
@@ -49,11 +51,11 @@ python3 -m venv .venv
 
 | option | meaning |
 |---|---|
-| `--preset NAME` | a config from `configs/` |
+| `--preset NAME` | a bundled preset from `pokerlab/configs/` |
 | `--hands`, `--players`, `--seed` | override the config |
 | `--workers N` | processes; `0` = all cores. Results do not depend on N |
-| `--mode independent\|continuous` | reset stacks every hand, or keep them with rebuys |
-| `--rake 4 --rake-cap 150` | percentage and cap in chips (`--rake-cap -1` = uncapped) |
+| `--mode independent\|continuous` | reset stacks every hand, or keep them with rebuys (stacks still reset at each chunk; see below) |
+| `--rake 4 --rake-cap 150` | percentage (4 = 4%, 0.5 = 0.5%) and cap in chips (`--rake-cap -1` = uncapped) |
 | `--small-blind`, `--big-blind`, `--stack-bb` | blind level and stack depth |
 | `--seats fixed\|rotate\|shuffle` | how the lineup is seated in each chunk |
 | `--strategy SPEC` | swap the experimental agent's strategy (see below) |
@@ -70,7 +72,7 @@ python3 -m venv .venv
 | D | `aggressive_table` | Hero vs five LAGs and three Maniacs |
 | E | `mixed_table` | One of each archetype, seats shuffled per chunk |
 | F | `position_benchmark` | Lineup rotates one seat per chunk; report breaks results down by seat and position |
-| | `continuous_session` | Persistent stacks, top-up to 100bb below 40bb |
+| | `continuous_session` | Persistent stacks within each 2,000-hand chunk, top-up to 100bb below 40bb |
 | | `heads_up` | Hero vs Balanced, rake cap by players dealt in |
 | | `default` | 9-handed $25/$50, 100bb, 4% capped at 3bb, no flop no drop |
 
@@ -92,6 +94,7 @@ pokerlab/
     preflop.py       169-class preflop equity table (data/preflop_equity.json)
     opponents.py     the eight archetypes
     experimental.py  ExperimentalAgent: delegates to a Strategy
+    profile.py       ProfileAgent: plays to measured frequencies (fitted to real players)
   strategies/
     base.py          Strategy interface and loader
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
@@ -102,8 +105,14 @@ pokerlab/
   analysis/
     statistics.py    per-agent and table stats (mergeable)
     reporting.py     terminal report, CSV/JSON export
+  history/
+    records.py       HandRecord: one hand, from a file or a simulation
+    phh.py           PHH/PHHS importer (replayed through PokerKit)
+    profiles.py      per-player tendencies (mergeable counts)
+    fitting.py       calibrate Profile agents to real players
+    report.py        profile and fit tables
+  configs/           experiment presets (YAML), shipped as package data
   cli.py
-configs/             experiment presets (YAML)
 tests/               pytest suite
 ```
 
@@ -139,6 +148,11 @@ agents with seeds derived from `(seed, chunk)`, and cards depend only on
 workers give identical numbers (checked in tests and at 10,000 hands). Two
 configs with the same seed see the same cards hand for hand, which makes A/B
 comparisons much less noisy than independent samples.
+
+The same rule applies in continuous mode: stacks, rebuys and the public
+opponent stats agents see all start fresh at every chunk boundary, so a
+"session" is at most `chunk_size` hands long. Raise `chunk_size` for longer
+sessions (fewer chunks means less parallelism).
 
 ## Rake
 
@@ -208,6 +222,72 @@ lineup:
 Measured over 100,000 hands, the styles come out as intended (VPIP/PFR):
 Nit 6.6/4.4, TAG 14.2/11.0, LAG 23.4/18.4, CallingStation 44.4/2.9, Maniac
 53.0/43.9, LoosePassive 33.1/3.1. They are test opponents, not strong players.
+
+## Real hand histories
+
+pokerlab can learn its opponents from real hands. `profile` imports hand
+histories in the [PHH format](https://phh.readthedocs.io) and measures every
+player; `fit` builds a `Profile` agent for each chosen player and calibrates it
+by simulation until it plays at the same frequencies; the result is a table
+config you can simulate Hero against.
+
+A free source is [uoftcprg/phh-dataset](https://github.com/uoftcprg/phh-dataset)
+(MIT). Its `data/pluribus` folder holds the 10,000 six-handed hands Pluribus
+played against professionals, with every hole card. The repository is large,
+so fetch only that folder (`datasets/` is git-ignored):
+
+```bash
+git clone --filter=blob:none --sparse --depth 1 https://github.com/uoftcprg/phh-dataset.git datasets/phh-dataset
+```
+
+```bash
+git -C datasets/phh-dataset sparse-checkout set data/pluribus
+```
+
+```bash
+.venv/bin/python -m pokerlab profile datasets/phh-dataset/data/pluribus --out results/pluribus_profiles.json
+```
+
+```bash
+.venv/bin/python -m pokerlab fit results/pluribus_profiles.json --players "Pluribus,MrBlue,MrOrange,Bill,MrPink" --out results/pluribus_table.yaml
+```
+
+```bash
+.venv/bin/python -m pokerlab simulate --config results/pluribus_table.yaml --hands 20000
+```
+
+**What is measured** (`history/profiles.py`): VPIP, PFR, raise-first-in and
+open-limp by position, cold calls and big blind defense against one raise,
+3-bets, the opener's fold/call/4-bet against a 3-bet, open and 3-bet sizes,
+and per street the bet frequency when no bet is faced, fold/call/raise
+frequencies when facing one, and bet size as a share of the pot. Rates are
+counted with their own opportunities and shrunk toward the pooled population
+when a player has few of them.
+
+**How fitting works** (`history/fitting.py`): the `Profile` agent uses the
+shared preflop range model, with per-position open-limps, and postflop ranks
+its hand against random holdings, betting or raising the top of that ranking
+(plus a share of bluffs), folding the bottom and calling the rest. Because
+hands that reach the turn are stronger than random, the parameters are not the
+frequencies; each calibration run simulates the fitted table, measures it with
+the same profile code and moves every parameter toward its target. A final run
+on fresh cards reports the error. On the Pluribus players five runs of 4,000
+hands reach a mean error of about 2-3 percentage points over 21 stats, most of
+it turn and river noise.
+
+**Other sources.** Any PHH or PHHS file works. PokerKit can convert several
+sites' text hand histories to PHH (`HandHistory.from_pokerstars` and others),
+so your own downloaded hands can be added with a small converter. The full
+version of the dataset on [Zenodo](https://doi.org/10.5281/zenodo.10796885)
+adds 36 million anonymized 2009 online hands (25NL-1000NL), which is a much
+larger population, but expect long imports: replaying through PokerKit runs at
+roughly 170 hands per second on one core.
+
+**Limits.** Only frequencies are fitted. Which hands a player bets, calls or
+shows down with, and how sizes vary with hand strength, are not modeled yet;
+the hole cards in the data make that the natural next step. Pluribus-game
+players are strong professionals: a population of play-money players will
+look very different.
 
 ## Extending
 
@@ -285,6 +365,10 @@ is a compiled evaluator package (for example `phevaluator` or `eval7`) behind
   the exact "unraked" counterfactual by a fraction of a chip.
 - In continuous mode, stats and the confidence interval treat hands as
   independent even though stacks carry over.
+- Continuous mode resets stacks and opponent stats every `chunk_size` hands
+  (see Reproducibility), so it does not model one unbroken session.
 - Opponent ranges in `equity_vs_ranges` are top-X% by preflop strength. Real
   ranges are not linear (they include suited connectors and bluffs).
-- No antes or straddles, and one board only (no run-it-twice).
+- No antes or straddles, and one board only (no run-it-twice). Imported hands
+  with a straddle are kept, but their positions are labeled as if unstraddled.
+- Imported hand histories are replayed on one core (about 170 hands/s).

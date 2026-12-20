@@ -153,3 +153,31 @@ def test_cli_strategy_override(capsys):
     assert main(["simulate", "--hands", "20", "--quiet", "--no-export", "--strategy", "archetype:Nit",
                  "--rake", "0"]) == 0
     assert "Rake:              none" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag, expected", [("4", 0.04), ("0.5", 0.005), ("1", 0.01)])
+def test_cli_rake_is_always_a_percentage(tmp_path, flag, expected):
+    out = tmp_path / "rake"
+    assert main(["simulate", "--hands", "10", "--chunk-size", "10", "--quiet", "--rake", flag,
+                 "--out", str(out)]) == 0
+    data = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert data["table"]["rake"]["percentage"] == pytest.approx(expected)
+
+
+def test_cli_rejects_rake_over_100():
+    with pytest.raises(SystemExit):
+        main(["simulate", "--hands", "10", "--quiet", "--no-export", "--rake", "150"])
+
+
+def test_presets_ship_inside_the_package():
+    import pokerlab
+    from pathlib import Path
+
+    from pokerlab.simulation.configurations import CONFIG_DIR
+
+    assert CONFIG_DIR.parent == Path(pokerlab.__file__).resolve().parent
+    assert {p.stem for p in list_presets()} >= {"default", "zero_rake", "continuous_session"}
+
+
+def test_report_headers_are_ascii():
+    render_report(run_batch(small(hands=40), progress=False)).encode("ascii")

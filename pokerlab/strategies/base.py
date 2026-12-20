@@ -31,9 +31,6 @@ class Strategy(ABC):
         self.params = params
         self.rng = random.Random(seed)
 
-    def reset(self, seed: int | str) -> None:
-        self.rng.seed(seed)
-
     @abstractmethod
     def decide(self, observation: Observation) -> Action: ...
 
@@ -48,9 +45,6 @@ class AgentStrategy(Strategy):
         super().__init__(seed)
         self.agent = agent
         self.name = f"archetype:{agent.archetype}"
-
-    def reset(self, seed: int | str) -> None:
-        self.agent.reset(seed)
 
     def decide(self, observation: Observation) -> Action:
         return self.agent.act(observation)

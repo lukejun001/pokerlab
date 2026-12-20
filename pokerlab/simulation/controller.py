@@ -10,6 +10,8 @@ chunks execute on one worker or many.
 * The button sits on seat ``h % players`` (advancing to the next occupied seat
   in continuous mode if that seat is sitting out).
 * Agents are rebuilt at the start of every chunk with chunk-specific seeds.
+* In continuous mode, stacks, rebuys and public opponent stats also start
+  fresh at every chunk, so a session lasts at most ``chunk_size`` hands.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ from pokerlab.engine.cards import cards_str
 from pokerlab.engine.game import ChipConservationError, HandResult, StalledHandError, play_hand
 from pokerlab.engine.observations import PlayerPublicStats
 from pokerlab.engine.rake import make_rake_function
+from pokerlab.history.profiles import ProfileSet
+from pokerlab.history.records import HandRecord
 from pokerlab.simulation.configurations import SimulationConfig
 
 
@@ -38,6 +42,7 @@ class ChunkResult:
     stats: StatsCollector
     elapsed: float = 0.0
     seat_agents: dict[int, str] = field(default_factory=dict)
+    profiles: ProfileSet | None = None
 
 
 class PublicStatsTracker:
@@ -64,9 +69,6 @@ class PublicStatsTracker:
             c["saw_flop"] += seat in flop
             c["showdowns"] += seat in showdown
         self.snapshot = MappingProxyType({s: PlayerPublicStats(**c) for s, c in self.counts.items()})
-
-    def reset_seat(self, seat: int) -> None:
-        self.counts.pop(seat, None)
 
 
 def seat_lineup(config: SimulationConfig, chunk_index: int) -> list[dict]:
@@ -119,6 +121,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     for agent_id, archetype in seat_agents.values():
         stats.ensure(agent_id, archetype)
     tracker = PublicStatsTracker()
+    profiles = ProfileSet() if config.collect_profiles else None
     history: deque = deque(maxlen=config.history_window)
 
     continuous = config.mode == "continuous"
@@ -130,7 +133,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     log_file = None
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
-        log_file = open(Path(log_dir) / f"hands_chunk_{chunk_index:05d}.jsonl", "w")
+        log_file = open(Path(log_dir) / f"hands_chunk_{chunk_index:05d}.jsonl", "w", encoding="utf-8")
     names = {seat: aid for seat, (aid, _) in seat_agents.items()}
 
     try:
@@ -190,6 +193,8 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
                 continue
 
             stats.record(result, seat_agents)
+            if profiles is not None:
+                profiles.add(HandRecord.from_result(result, names, bb))
             tracker.update(result)
             record = result.public_record()
             history.append(record)
@@ -215,4 +220,5 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
         stats=stats,
         elapsed=time.perf_counter() - started,
         seat_agents=names,
+        profiles=profiles,
     )

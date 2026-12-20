@@ -70,9 +70,6 @@ class EquityStrategy(Strategy):
         self.ranges = _PreflopModel(seed=seed, **{**PREFLOP_DEFAULTS, **(preflop or {})})
         self.ranges.rng = self.rng  # one RNG stream for the whole strategy
 
-    def reset(self, seed: int | str) -> None:
-        self.rng.seed(seed)
-
     def decide(self, obs: Observation) -> Action:
         if obs.street == Street.PREFLOP:
             return self.ranges.preflop(obs, PreflopSpot.from_obs(obs), preflop_percentile(obs.hole_cards))
