@@ -192,6 +192,25 @@ def cmd_fit(args: argparse.Namespace) -> int:
     return 0
 
 
+def tactic_breakdown(diagnostics: dict[str, float], big_blind: float, top: int = 8) -> list[str]:
+    """Lines describing where a best-response opponent won its chips (from LBR's ``net:<tag>`` counters)."""
+    total = diagnostics.get("hands:all", 0)
+    if not total:
+        return []
+    rows = []
+    for key, net in diagnostics.items():
+        if key.startswith("net:") and key != "net:all":
+            tag = key[4:]
+            hands = diagnostics.get(f"hands:{tag}", 0)
+            rows.append((net, tag, hands))
+    rows.sort(reverse=True)
+    lines = [f"    LBR overall: {100 * diagnostics.get('net:all', 0) / big_blind / total:+.1f} bb/100 over {total:,.0f} hands"]
+    for net, tag, hands in rows[:top]:
+        lines.append(f"    {tag:<26} {hands:>6.0f} hands ({100 * hands / total:4.1f}%)  "
+                     f"{100 * net / big_blind / total:+8.1f} bb/100 of all hands, {net / big_blind / max(hands, 1):+6.2f} bb/hand")
+    return lines
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     import json
 
@@ -243,6 +262,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
             print(f"  {strategy:>10} vs {villain:<16} {row['bb100']:+8.1f} +/- {row['ci95']:5.1f} bb/100"
                   f"{' (raw %+.1f +/- %.1f)' % (row['raw_bb100'], row['raw_ci95']) if adjusted else ''}"
                   f"  ({result.elapsed:.0f}s)", file=sys.stderr)
+            for line in tactic_breakdown(result.diagnostics.get(villain, {}), config.big_blind):
+                print(line, file=sys.stderr)
     header = f"{'strategy':<12}" + "".join(f"{v[:14]:>16}" for v in villains)
     print(header)
     print("-" * len(header))
