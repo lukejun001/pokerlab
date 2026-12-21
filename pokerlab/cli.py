@@ -265,19 +265,30 @@ def cmd_slumbot(args: argparse.Namespace) -> int:
     print(f"Playing {args.hands:,} hands against Slumbot (slumbot.com) with strategy {args.strategy!r}",
           file=sys.stderr)
 
+    def save(outcomes):
+        if args.out:
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps({"strategy": args.strategy, "summary": summarize(outcomes),
+                                       "hands": [o.__dict__ for o in outcomes]}, indent=1), encoding="utf-8")
+
     def progress(done, outcomes):
         if done % 10 == 0 or done == args.hands:
             s = summarize(outcomes)
-            print(f"  {done:,} hands: {s['bb100']:+.1f} bb/100 (SE {s['bb100_se']:.1f})", file=sys.stderr)
+            extra = (f", baseline {s['baseline_bb100']:+.1f} (SE {s['baseline_se']:.1f})"
+                     if "baseline_bb100" in s else "")
+            print(f"  {done:,} hands: {s['bb100']:+.1f} bb/100 (SE {s['bb100_se']:.1f}){extra}", file=sys.stderr)
+        if done % 25 == 0:  # an interrupted session keeps what it played
+            save(outcomes)
 
-    outcomes = SlumbotSession(agent, pause=args.pause).play(args.hands, progress)
+    session = SlumbotSession(agent, pause=args.pause)
+    outcomes = session.play(args.hands, progress)
+    if session.failed_hands:
+        print(f"  {session.failed_hands} hand(s) failed and were dropped; last error: {session.last_error}",
+              file=sys.stderr)
     summary = summarize(outcomes)
     print(json.dumps(summary, indent=2))
-    if args.out:
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps({"summary": summary, "hands": [o.__dict__ for o in outcomes]}, indent=1),
-                       encoding="utf-8")
+    save(outcomes)
     return 0
 
 

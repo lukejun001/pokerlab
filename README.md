@@ -313,10 +313,12 @@ is the yardstick throughout.
 | CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
 | River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
 | Flop and turn spots | **approximate**: the street is solved exactly, later streets are valued at their raw equity (no further betting) | exploitability is exact for that simplified game only |
+| Turn lookahead (`solver/lookahead.py`, opt-in) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations) and moves value to the player in position |
 | Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
 | Deep-stack preflop | **model**: flop leaves use equity with the out-of-position player realizing 90% (`oop_realization`) | results move a lot with that assumption; treat as a reasonable default, not a proven equilibrium |
 | `GTOStrategy` | heads-up only; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
 | `ExploitStrategy` | GTO plus node-locks from the opponent's observed postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
 
@@ -345,10 +347,21 @@ ids of a fitted table as opponents). `slumbot` plays Slumbot's public
 heads-up API (200bb, blinds 50/100, no account); it reports Slumbot's
 variance-reduced `baseline_winnings` next to the raw result.
 
-**Speed.** A river solve over full ranges takes about 2.5 s (150
-iterations); real ranges are narrower. `GTOStrategy` averages roughly a second
-per heads-up hand, so benchmarks use many workers. Preflop solutions are
-solved once per process and cached.
+**Variants and opponents.** Any strategy name takes parameters as
+`name?key=value&...`, e.g. `gto?turn_lookahead=true` or
+`gto?postflop_iterations=200`. `bench` opponents can be `LBR` (best response
+to the strategy under test, playing the solved preflop), `LBR-call` (the same
+but calling or checking every hand preflop, which tests the preflop ranges
+the strategy assumes) or `strategy:<spec>` for self-play, e.g.
+`--strategies "gto?turn_lookahead=true" --villains strategy:gto`.
+
+**Speed.** With full preflop ranges and 100 iterations a solve takes about
+2.4 s on the flop, 2.6 s on the turn and 1.7 s on the river (one core; real
+ranges are narrower). The solver sweeps the tree level by level and values
+all terminals of a pass with one matrix product. A turn solve with lookahead
+costs about ten times a plain one. `GTOStrategy` averages roughly a second
+per heads-up hand; LBR roughly doubles that, since it re-solves the target's
+spots. Preflop solutions are solved once per process and cached.
 
 **Benchmark results** (`results/bench_long.json`): heads-up, 100bb, no rake,
 1,200 deals (2,400 hands) per match in duplicate, luck-adjusted, bb/100 for

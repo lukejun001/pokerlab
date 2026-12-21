@@ -81,3 +81,24 @@ def test_session_plays_a_scripted_hand():
     assert (first.to_call, first.position, first.stack, first.street) == (200, "BB", 19_900, Street.PREFLOP)
     assert agent.records[0].net == {0: 500, 1: -500}
     assert summarize([outcome])["bb100"] == pytest.approx(500)
+
+
+def test_session_drops_failed_hands_and_gives_up_after_repeated_failures():
+    calls = {"n": 0}
+
+    def flaky(path, body):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("connection reset")
+        # Slumbot folds its small blind immediately: we win the big blind
+        return {"action": "f", "client_pos": 0, "hole_cards": ["Ac", "9d"], "board": [], "winnings": 50}
+
+    session = SlumbotSession(CheckCall(), flaky)
+    outcomes = session.play(3, backoff=0.0)
+    assert len(outcomes) == 3 and session.failed_hands == 1
+
+    def dead(path, body):
+        raise OSError("down")
+
+    session = SlumbotSession(CheckCall(), dead)
+    assert session.play(5, max_failures=2, backoff=0.0) == [] and session.failed_hands == 2

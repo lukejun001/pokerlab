@@ -221,10 +221,26 @@ class SlumbotSession:
         baseline = response.get("baseline_winnings")
         return HandOutcome(winnings, None if baseline is None else float(baseline), response.get("action", ""), me)
 
-    def play(self, hands: int, progress: Callable[[int, list[HandOutcome]], None] | None = None) -> list[HandOutcome]:
-        outcomes = []
-        for _ in range(hands):
-            outcomes.append(self.play_hand())
+    def play(self, hands: int, progress: Callable[[int, list[HandOutcome]], None] | None = None,
+             max_failures: int = 5, backoff: float = 5.0) -> list[HandOutcome]:
+        """Play ``hands`` hands. A hand that fails (network error, unexpected reply) is dropped
+        and a new one started after a growing pause; ``max_failures`` failures in a row end
+        the session early with the hands played so far."""
+        outcomes: list[HandOutcome] = []
+        failures = 0
+        self.failed_hands = 0
+        while len(outcomes) < hands:
+            try:
+                outcomes.append(self.play_hand())
+            except (OSError, SlumbotError, KeyError, ValueError) as exc:
+                failures += 1
+                self.failed_hands += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                if failures >= max_failures:
+                    break
+                time.sleep(min(60.0, backoff * 2 ** (failures - 1)))
+                continue
+            failures = 0
             if progress:
                 progress(len(outcomes), outcomes)
         return outcomes
