@@ -66,6 +66,8 @@ class GTOStrategy(Strategy):
         raises: tuple[float, ...] = (1.0,),
         max_raises: int = 3,
         villain_floor: float = 0.0,
+        turn_lookahead: bool = False,
+        river_cards: int | None = None,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -77,6 +79,9 @@ class GTOStrategy(Strategy):
         # Opponent range updates use max(floor, P(action | hand)), so hands our model thinks the
         # opponent would rarely play this way stay in the range (robustness to model error).
         self.villain_floor = villain_floor
+        # Turn solves play the river out (solver.lookahead) instead of assuming a check-down.
+        self.turn_lookahead = turn_lookahead
+        self.river_cards = river_cards
         self.fallback = EquityStrategy(seed=seed)
         self.stats: Counter = Counter()
         self.last_error: str | None = None
@@ -399,6 +404,7 @@ class GTOStrategy(Strategy):
             self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
             iterations=self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
             locks=locks if locks is not None else self._locks(to_act),
+            lookahead=self.turn_lookahead, river_cards=self.river_cards,
         )
 
     def _locks(self, to_act: int):

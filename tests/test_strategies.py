@@ -62,3 +62,10 @@ def test_public_records_become_hand_records():
     record = HandRecord.from_public(result.public_record(), 50)
     assert record.players == tuple(f"seat{s}" for s in result.seats)
     assert sum(record.net) == -result.rake
+
+
+def test_gto_with_turn_lookahead_plays_whole_hands():
+    strategy, _ = heads_up("gto", "LAG", 4, postflop_iterations=25, flop_samples=8,
+                           turn_lookahead=True, river_cards=8)
+    assert strategy.stats["fallback_hands"] == 0, strategy.last_error
+    assert strategy.stats["solves"] > 0

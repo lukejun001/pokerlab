@@ -171,3 +171,48 @@ def test_deep_preflop_solves_within_its_model():
     assert solution.solver.exploitability() / solution.big_blind < 0.002
     reach = solution.range_after([(0, solution.tree.nodes[0].actions.index("raise:250"))], 0)
     assert reach.shape == (169,) and 0 < reach.mean() < 1
+
+
+# --- turn lookahead -------------------------------------------------------------
+
+def _turn_spot(seed=4, size=120):
+    from pokerlab.solver.postflop import ComboPayoffs
+    from pokerlab.solver.ranges import card_mask
+
+    rng = np.random.default_rng(seed)
+    board = (48, 33, 6, 21)
+    live = np.flatnonzero(card_mask(board))
+    combos = (np.sort(rng.choice(live, size, replace=False)), np.sort(rng.choice(live, size, replace=False)))
+    reach = (rng.random(size) + 0.1, rng.random(size) + 0.1)
+    behind = (1500.0, 1500.0)
+    tree = build_street(400.0, (0.0, 0.0), behind, 0, Sizing(bets=(0.75,), raises=(), max_raises=1), 100)
+    return tree, reach, ComboPayoffs(combos[0], combos[1], board), combos, board, behind
+
+
+def test_lookahead_with_a_check_only_river_equals_the_equity_leaf():
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    base = StreetSolver(tree, reach, payoffs)
+    base.iterate(60)
+    deep = LookaheadSolver(tree, reach, payoffs, combos, board, behind,
+                           river_sizing=Sizing(bets=(), raises=(), all_in=False))
+    deep.iterate(60)
+    for node in base.regrets:
+        assert np.allclose(base.average_strategy(node), deep.average_strategy(node), atol=1e-3)
+    assert np.allclose(base.expected_values(), deep.expected_values(), rtol=1e-5)
+
+
+def test_lookahead_converges_and_changes_values():
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    deep = LookaheadSolver(tree, reach, payoffs, combos, board, behind)
+    deep.iterate(30)
+    early = deep.exploitability_pct()
+    deep.iterate(120)
+    assert deep.exploitability_pct() < min(early, 1.5)
+    base = StreetSolver(tree, reach, payoffs)
+    base.iterate(150)
+    assert abs(sum(deep.expected_values()) - sum(base.expected_values())) < 1e-3 * 400  # zero-sum pot split
+    assert abs(deep.expected_values()[0] - base.expected_values()[0]) > 0.5  # river play matters

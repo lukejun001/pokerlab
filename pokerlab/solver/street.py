@@ -210,10 +210,13 @@ class StreetSolver:
 
     @staticmethod
     def _regret_matching(regrets: np.ndarray) -> np.ndarray:
-        positive = np.maximum(regrets, 0.0)
+        positive = np.maximum(regrets, 0.0)  # CFR+ keeps regrets non-negative, but locks/tests may not
         total = positive.sum(axis=0, keepdims=True)
-        uniform = np.full_like(regrets, 1.0 / regrets.shape[0])
-        return np.where(total > 0, positive / np.where(total > 0, total, 1.0), uniform)
+        empty = total <= 0
+        positive /= np.where(empty, 1.0, total)
+        if empty.any():
+            positive += empty * (1.0 / regrets.shape[0])
+        return positive
 
     def _locked(self, node: int, strategy: np.ndarray) -> np.ndarray:
         lock = self.locks.get(node)
@@ -274,7 +277,11 @@ class StreetSolver:
                     reach_p[child], reach_o[child] = reach_p[i] * sigma[a], reach_o[i]
                 else:
                     reach_p[child], reach_o[child] = reach_p[i], reach_o[i] * sigma[a]
-        values = self._terminals(terminals, p, reach_o)
+        values = self._terminals(terminals, p, reach_o, reach_p)
+        self._backward(p, values, reach_p)
+
+    def _backward(self, p: int, values: dict, reach_p: list) -> None:
+        nodes = self.tree.nodes
         for i in range(len(nodes) - 1, -1, -1):
             node = nodes[i]
             if node.kind != DECISION:
@@ -291,7 +298,7 @@ class StreetSolver:
             self.strategy_sum[i] += self.iterations * reach_p[i] * sigma
             values[i] = value
 
-    def _terminals(self, ids: list[int], p: int, reach_o: list) -> dict[int, np.ndarray]:
+    def _terminals(self, ids: list[int], p: int, reach_o, reach_p=None) -> dict[int, np.ndarray]:
         """``_terminal`` for many nodes at once (columns of one reach matrix)."""
         nodes = self.tree.nodes
         reach = np.stack([reach_o[i] for i in ids], axis=1)
