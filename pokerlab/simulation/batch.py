@@ -83,9 +83,12 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
             last_report = now
             rate = done_hands / max(now - started, 1e-9)
             eta = (total_hands - done_hands) / rate if rate else 0
+            # A carriage return redraws the line in a terminal; in a log file each update is its own line.
+            interactive = sys.stderr.isatty()
             print(
-                f"\r  {done_hands:,}/{total_hands:,} hands  {rate:,.0f} hands/s  ETA {eta:,.0f}s   ",
-                end="", file=sys.stderr, flush=True,
+                f"{chr(13) if interactive else ''}  {done_hands:,}/{total_hands:,} hands  "
+                f"{rate:,.2f} hands/s  ETA {eta:,.0f}s   ",
+                end="" if interactive else "\n", file=sys.stderr, flush=True,
             )
 
     if workers == 1:

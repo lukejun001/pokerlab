@@ -246,7 +246,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 chunk_size=args.chunk_size, workers=args.workers, chunk_timeout_s=args.chunk_timeout,
                 lineup=[{"type": "Experimental", "id": "Hero", "params": {"strategy": strategy}}, opponent],
             )
-            result = run_batch(config, progress=False)
+            result = run_batch(config, progress=args.progress)
             hero = result.stats.agents["Hero"].summary(config.big_blind)
             adjusted = hero["adjusted_bb100"] is not None
             row = {"strategy": strategy, "villain": villain, "hands": hero["hands"],
@@ -364,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--workers", type=int, default=0)
     bench.add_argument("--seed", type=int, default=2027)
     bench.add_argument("--raw", action="store_true", help="report raw results only (no luck adjustment)")
+    bench.add_argument("--progress", action="store_true", help="show hands done and ETA during each match")
     bench.add_argument("--chunk-timeout", type=float, default=4 * 3600,
                        help="seconds a chunk may run before the run is declared stalled")
     bench.add_argument("--out", help="results JSON; saved after every match, and an existing file is resumed")
