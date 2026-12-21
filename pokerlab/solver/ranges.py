@@ -87,18 +87,25 @@ def equity_matrices(rows: np.ndarray, cols: np.ndarray, board: tuple[int, ...],
                     samples: int = 60, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
     """``(E, V)``: equity of ``rows[i]`` vs ``cols[j]`` (0..1) and the conflict-free mask."""
     valid = conflict_free(rows, cols)
-    wins = np.zeros(valid.shape)
-    counts = np.zeros(valid.shape)
     union = np.union1d(rows, cols)
     pos = {c: k for k, c in enumerate(union)}
     ri = np.array([pos[c] for c in rows])
     ci = np.array([pos[c] for c in cols])
-    for extra in runouts(board, samples, seed):
+    extras = runouts(board, samples, seed)
+    twice_wins = np.zeros(valid.shape, dtype=np.int16 if len(extras) < 16000 else np.int32)
+    live_r = np.empty((len(rows), len(extras)))
+    live_c = np.empty((len(cols), len(extras)))
+    for k, extra in enumerate(extras):
         s = _strengths(union, board + extra)
-        sr, sc = s[ri][:, None], s[ci][None, :]
-        ok = (sr >= 0) & (sc >= 0)
-        wins += ok * ((sr > sc) + 0.5 * (sr == sc))
-        counts += ok
+        ok = s >= 0
+        rank = np.searchsorted(np.unique(s[ok]), s).astype(np.int16)
+        # Hands that collide with the runout never count: -1 can beat nothing, 32000 be beaten by nothing.
+        rr = np.where(ok[ri], rank[ri], -1).astype(np.int16)[:, None]
+        rc = np.where(ok[ci], rank[ci], 32000).astype(np.int16)[None, :]
+        twice_wins += rr > rc
+        twice_wins += rr >= rc
+        live_r[:, k], live_c[:, k] = ok[ri], ok[ci]
+    counts = live_r @ live_c.T  # runouts in which both hands are live
     with np.errstate(invalid="ignore", divide="ignore"):
-        equity = np.where(counts > 0, wins / np.maximum(counts, 1), 0.5)
+        equity = np.where(counts > 0, twice_wins / np.maximum(2 * counts, 1), 0.5)
     return equity * valid, valid

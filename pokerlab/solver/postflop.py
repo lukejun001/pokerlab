@@ -45,6 +45,7 @@ class ComboPayoffs:
                        np.searchsorted(self.sorted_strength[1], self.strength[1], "left"))
             self.le = (np.searchsorted(self.sorted_strength[0], self.strength[0], "right"),
                        np.searchsorted(self.sorted_strength[1], self.strength[1], "right"))
+            self.card_tables = (self._card_table(0), self._card_table(1))
         else:
             equity, valid = equity_matrices(self.idx[0], self.idx[1], board, samples, seed)
             self.ev = (equity, (valid - equity).T)
@@ -62,13 +63,72 @@ class ComboPayoffs:
         return np.where(same >= 0, reach_o[np.maximum(same, 0)], 0.0)
 
     def mass(self, p: int, reach_o: np.ndarray) -> np.ndarray:
+        """Opponent weight each hand can face; ``reach_o`` may be a matrix of reach columns."""
         o = 1 - p
+        if reach_o.ndim == 2:
+            cs = self._onehot(o) @ reach_o  # (52, columns)
+            same = self.same[p]
+            same_w = np.where((same >= 0)[:, None], reach_o[np.maximum(same, 0)], 0.0)
+            return reach_o.sum(axis=0) - cs[self.c1[p]] - cs[self.c2[p]] + same_w
         cs = self._card_sums(o, reach_o)
         return reach_o.sum() - cs[self.c1[p]] - cs[self.c2[p]] + self._same_weight(p, reach_o)
+
+    def _onehot(self, o: int) -> np.ndarray:
+        if not hasattr(self, "_onehots"):
+            self._onehots = {}
+        if o not in self._onehots:
+            m = np.zeros((52, len(self.idx[o])))
+            cols = np.arange(len(self.idx[o]))
+            m[self.c1[o], cols] += 1.0
+            m[self.c2[o], cols] += 1.0
+            self._onehots[o] = m
+        return self._onehots[o]
+
+    def _card_table(self, p: int):
+        """Index tables for river equity: the opponent's combos sorted by strength are
+        listed once per card they hold (grouped by card), so the weight of weaker
+        opponent combos that share a card with ours is a difference of one cumulative sum."""
+        o = 1 - p
+        order = self.order[p]
+        pos = np.arange(len(order))
+        cards = np.concatenate([self.c1[o][order], self.c2[o][order]])
+        where = np.concatenate([pos, pos])
+        sort = np.lexsort((where, cards))
+        cards, where = cards[sort], where[sort]
+        start = np.searchsorted(cards, np.arange(53))
+        strength = self.sorted_strength[p][where]
+
+        def counted(card: np.ndarray, side: str) -> np.ndarray:
+            out = np.empty(len(card), dtype=np.int64)
+            for c in np.unique(card):
+                mine = card == c
+                seg = strength[start[c]:start[c + 1]]
+                out[mine] = start[c] + np.searchsorted(seg, self.strength[p][mine], side)
+            return out
+
+        c1, c2 = self.c1[p], self.c2[p]
+        return (where, start[c1], start[c2], counted(c1, "left"), counted(c1, "right"),
+                counted(c2, "left"), counted(c2, "right"))
 
     def equity(self, p: int, reach_o: np.ndarray, all_in: bool = True) -> np.ndarray:
         if not self.river:
             return self.ev[p] @ reach_o
+        if reach_o.ndim == 1:
+            return self.equity(p, reach_o[:, None], all_in)[:, 0]
+        where, s1, s2, l1, e1, l2, e2 = self.card_tables[p]
+        w = reach_o[self.order[p]]
+        zero = np.zeros((1, w.shape[1]))
+        cum = np.concatenate((zero, np.cumsum(w, axis=0)))
+        card_cum = np.concatenate((zero, np.cumsum(w[where], axis=0)))
+        lt, le = self.lt[p], self.le[p]
+        below = cum[lt] - (card_cum[l1] - card_cum[s1]) - (card_cum[l2] - card_cum[s2])
+        upto = cum[le] - (card_cum[e1] - card_cum[s1]) - (card_cum[e2] - card_cum[s2])
+        same = self.same[p]
+        same_w = np.where((same >= 0)[:, None], reach_o[np.maximum(same, 0)], 0.0)
+        return below + 0.5 * (upto - below + same_w)  # the identical combo was subtracted twice
+
+    def _equity_reference(self, p: int, reach_o: np.ndarray) -> np.ndarray:
+        """Straightforward river equity, kept to test the indexed version."""
         o = 1 - p
         order = self.order[p]
         w = reach_o[order]

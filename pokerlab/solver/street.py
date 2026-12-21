@@ -248,7 +248,70 @@ class StreetSolver:
             for p in (0, 1):
                 self._current = {i: self._locked(i, self._regret_matching(r)) if self.tree.nodes[i].player != p
                                  else self._regret_matching(r) for i, r in self.regrets.items()}
-                self._cfr(0, p, self.ranges[p], self.ranges[1 - p])
+                self._traverse(p)
+
+    def _traverse(self, p: int) -> None:
+        """One CFR+ pass for player ``p``, level by level instead of recursively.
+
+        Node ids are in pre-order (parents before children), so one forward
+        sweep gives every node's reach probabilities, all terminals are then
+        valued together (one matrix product instead of one per terminal), and a
+        backward sweep propagates values and updates regrets. Same arithmetic
+        as the recursive ``_cfr``.
+        """
+        nodes = self.tree.nodes
+        reach_p: list = [None] * len(nodes)
+        reach_o: list = [None] * len(nodes)
+        reach_p[0], reach_o[0] = self.ranges[p], self.ranges[1 - p]
+        terminals = []
+        for i, node in enumerate(nodes):
+            if node.kind != DECISION:
+                terminals.append(i)
+                continue
+            sigma = self._current[i]
+            for a, child in enumerate(node.children):
+                if node.player == p:
+                    reach_p[child], reach_o[child] = reach_p[i] * sigma[a], reach_o[i]
+                else:
+                    reach_p[child], reach_o[child] = reach_p[i], reach_o[i] * sigma[a]
+        values = self._terminals(terminals, p, reach_o)
+        for i in range(len(nodes) - 1, -1, -1):
+            node = nodes[i]
+            if node.kind != DECISION:
+                continue
+            children = np.stack([values[c] for c in node.children])
+            if node.player != p:
+                values[i] = children.sum(axis=0)
+                continue
+            sigma = self._current[i]
+            value = (sigma * children).sum(axis=0)
+            regrets = self.regrets[i]
+            regrets += children - value
+            np.maximum(regrets, 0.0, out=regrets)
+            self.strategy_sum[i] += self.iterations * reach_p[i] * sigma
+            values[i] = value
+
+    def _terminals(self, ids: list[int], p: int, reach_o: list) -> dict[int, np.ndarray]:
+        """``_terminal`` for many nodes at once (columns of one reach matrix)."""
+        nodes = self.tree.nodes
+        reach = np.stack([reach_o[i] for i in ids], axis=1)
+        mass = self.payoffs.mass(p, reach)
+        out: dict[int, np.ndarray] = {}
+        for all_in in (True, False):
+            cols = [k for k, i in enumerate(ids) if nodes[i].kind == LEAF and nodes[i].all_in == all_in]
+            if not cols:
+                continue
+            equity = self.payoffs.equity(p, reach[:, cols], all_in)
+            for c, k in enumerate(cols):
+                b = nodes[ids[k]].bets
+                out[ids[k]] = (self.tree.pot + b[0] + b[1]) * equity[:, c] - b[p] * mass[:, k]
+        for k, i in enumerate(ids):
+            node = nodes[i]
+            if node.kind == FOLD:
+                b = node.bets
+                won = -b[p] if node.player == p else self.tree.pot + b[0] + b[1] - b[p]
+                out[i] = won * mass[:, k]
+        return out
 
     def _cfr(self, node_id: int, p: int, reach_p: np.ndarray, reach_o: np.ndarray) -> np.ndarray:
         node = self.tree.nodes[node_id]
