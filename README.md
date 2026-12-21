@@ -383,8 +383,28 @@ baseline on average (+40 +/- 26); GTO's edge over it (+13 +/- 23) is not
 yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
 +7.5 +/- 158 bb/100 on Slumbot's variance-reduced score, too few hands to say
 anything. These numbers measure results against particular opponents, not
-exploitability; a local best response would measure the latter and is not
-built yet.
+exploitability; the local best response below measures the latter.
+
+**Exploitability: local best response** (`results/bench_lbr.json`): LBR
+knows the strategy (through a shadow copy) but not its cards, and bets,
+raises, calls or folds greedily against the strategy's actual range and fold
+frequencies, with extra sizes the strategy never solved (half pot, 1.25x
+and 2x pot). Heads-up, 100bb, duplicate, luck-adjusted, bb/100 for the
+strategy:
+
+| strategy | vs LBR | hands |
+|---|---|---|
+| gto | +21 +/- 87 | 1,600 |
+| gto with 3 solver iterations (sanity check) | **-201 +/- 188** | 400 |
+
+LBR finds no profitable exploit of the GTO strategy: its winnings are
+statistically zero. The sanity check shows it is not toothless: against the
+same strategy crippled to 3 iterations per solve it wins 2 big blinds a hand,
+mostly by shoving flops into a strategy that folds too much. This is a lower
+bound, not a proof of low exploitability: LBR assumes the hand checks down
+after its action, so it cannot find multi-street exploits (for example
+against the equity estimate at the end of the flop and turn), and in this
+version it plays the strategy's own preflop.
 
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
 interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
