@@ -38,7 +38,7 @@ def test_pseudo_harmonic_mapping():
 
 
 def test_gto_strategy_plays_whole_hands_without_fallbacks():
-    strategy, _ = heads_up("gto", "TAG", 6, postflop_iterations=40, flop_samples=12)
+    strategy, _ = heads_up("gto", "CallingStation", 6, postflop_iterations=40, flop_samples=12)
     assert strategy.stats["decisions"] > 10
     assert strategy.stats["solves"] > 0
     assert strategy.stats["fallback_hands"] == 0, strategy.last_error
@@ -65,7 +65,7 @@ def test_public_records_become_hand_records():
 
 
 def test_gto_with_turn_lookahead_plays_whole_hands():
-    strategy, _ = heads_up("gto", "LAG", 4, postflop_iterations=25, flop_samples=8,
+    strategy, _ = heads_up("gto", "CallingStation", 4, postflop_iterations=25, flop_samples=8,
                            turn_lookahead=True, river_cards=8)
     assert strategy.stats["fallback_hands"] == 0, strategy.last_error
     assert strategy.stats["solves"] > 0
