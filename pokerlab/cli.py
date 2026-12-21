@@ -216,8 +216,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
     from pokerlab.simulation.configurations import SimulationConfig
 
-    strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
-    villains = [v.strip() for v in args.villains.split(",") if v.strip()]
+    from pokerlab.strategies.base import split_specs
+
+    strategies = split_specs(args.strategies)
+    villains = split_specs(args.villains)
     extra = {}
     if args.table:  # villains may also be ids from a fitted table config
         for entry in load_config(args.table).lineup:

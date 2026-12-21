@@ -73,8 +73,26 @@ def parse_spec(spec: str) -> tuple[str, dict[str, Any]]:
         try:
             params[key] = json.loads(value)
         except ValueError:
+            if value[:1] in "[{":
+                raise ValueError(f"malformed value for {key!r} in strategy spec {spec!r}") from None
             params[key] = value
     return name, params
+
+
+def split_specs(text: str) -> list[str]:
+    """Split a comma-separated list of specs, keeping commas inside brackets
+    (``gto,gto?bets=[0.33,0.75,1.5]`` is two specs)."""
+    out, depth, current = [], 0, []
+    for ch in text:
+        depth += ch in "[{"
+        depth -= ch in "]}"
+        if ch == "," and depth == 0:
+            out.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    out.append("".join(current).strip())
+    return [s for s in out if s]
 
 
 def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:

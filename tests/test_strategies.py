@@ -78,3 +78,14 @@ def test_strategy_specs_carry_parameters():
         "gto", {"turn_lookahead": True, "river_cards": 16, "bets": [0.5, 1.0], "x": "abc"})
     strategy = load_strategy("gto?turn_lookahead=true&postflop_iterations=7", seed=1)
     assert strategy.turn_lookahead and strategy.postflop_iterations == 7
+
+
+def test_spec_lists_keep_bracketed_commas():
+    import pytest as _pytest
+
+    from pokerlab.strategies.base import parse_spec, split_specs
+
+    assert split_specs("gto, gto?bets=[0.33,0.75,1.5],strategy:gto") == [
+        "gto", "gto?bets=[0.33,0.75,1.5]", "strategy:gto"]
+    with _pytest.raises(ValueError):
+        parse_spec("gto?bets=[0.33")
