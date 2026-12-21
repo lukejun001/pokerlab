@@ -73,7 +73,7 @@ class GTOStrategy(Strategy):
         villain_floor: float = 0.0,
         turn_lookahead: bool = False,
         river_cards: int | None = None,
-        measured_preflop: bool = True,
+        measured_preflop: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
