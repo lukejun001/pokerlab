@@ -418,6 +418,14 @@ after its action, so it cannot find multi-street exploits (for example
 against the equity estimate at the end of the flop and turn), and in this
 version it plays the strategy's own preflop.
 
+**Slumbot** (`results/slumbot_gto_v2.json`, 200bb, 2,000 hands of the GTO
+strategy, 95% intervals): raw -36 +/- 80 bb/100; winnings minus Slumbot's
+baseline -65 +/- 68. Slumbot, a former computer poker competition winner, is
+probably ahead by around half a big blind a hand, though not yet
+significantly. Unlike LBR, it plays every street well, so this gap is where
+the remaining approximations (flop and turn valued by equity at the end of
+the street, two bet sizes, the preflop leaf model) are likely to show.
+
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
 interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
 mostly the opponent's own random choices in big pots, which only full AIVAT
