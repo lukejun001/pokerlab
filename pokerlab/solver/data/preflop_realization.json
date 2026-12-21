@@ -1,0 +1,85 @@
+{
+ "stacks": {
+  "100": {
+   "lines": {
+    "call,check": 0.9176,
+    "call,raise:350,call": 1.0626,
+    "call,raise:350,raise:1050,call": 0.8996,
+    "raise:250,call": 0.8745,
+    "raise:250,raise:750,call": 1.0222,
+    "raise:250,raise:750,raise:1725,call": 0.7653
+   },
+   "measured": [
+    {
+     "call,check": 0.9536,
+     "call,raise:350,call": 1.0483,
+     "call,raise:350,raise:1050,call": 0.8688,
+     "raise:250,call": 0.8915,
+     "raise:250,raise:750,call": 1.0592,
+     "raise:250,raise:750,raise:1725,call": 0.6935
+    },
+    {
+     "call,check": 0.8816,
+     "call,raise:350,call": 1.0483,
+     "call,raise:350,raise:1050,call": 0.901,
+     "raise:250,call": 0.8301,
+     "raise:250,raise:750,call": 1.0385,
+     "raise:250,raise:750,raise:1725,call": 0.7171
+    },
+    {
+     "call,check": 0.931,
+     "call,raise:350,call": 1.1138,
+     "call,raise:350,raise:1050,call": 0.9064,
+     "raise:250,call": 0.8861,
+     "raise:250,raise:750,call": 1.0353,
+     "raise:250,raise:750,raise:1725,call": 0.7736
+    }
+   ],
+   "rounds": 3,
+   "flops": 16
+  },
+  "200": {
+   "lines": {
+    "call,check": 0.9586,
+    "call,raise:350,call": 1.0413,
+    "call,raise:350,raise:1050,call": 0.9237,
+    "call,raise:350,raise:1050,raise:2415,call": 1.0504,
+    "raise:250,call": 0.8747,
+    "raise:250,raise:750,call": 1.0198,
+    "raise:250,raise:750,raise:1725,call": 0.8431
+   },
+   "measured": [
+    {
+     "call,check": 0.9851,
+     "call,raise:350,call": 1.0505,
+     "call,raise:350,raise:1050,call": 0.9345,
+     "call,raise:350,raise:1050,raise:2415,call": 0.9925,
+     "raise:250,call": 0.8788,
+     "raise:250,raise:750,call": 1.0327,
+     "raise:250,raise:750,raise:1725,call": 0.8527
+    },
+    {
+     "call,check": 0.916,
+     "call,raise:350,call": 1.0649,
+     "call,raise:350,raise:1050,call": 0.9459,
+     "call,raise:350,raise:1050,raise:2415,call": 1.1059,
+     "raise:250,call": 0.836,
+     "raise:250,raise:750,call": 1.0366,
+     "raise:250,raise:750,raise:1725,call": 0.818
+    },
+    {
+     "call,check": 0.9879,
+     "call,raise:350,call": 1.0625,
+     "call,raise:350,raise:1050,call": 0.9157,
+     "call,raise:350,raise:1050,raise:2415,call": 1.0747,
+     "raise:250,call": 0.8866,
+     "raise:250,raise:750,call": 1.0381,
+     "raise:250,raise:750,raise:1725,call": 0.839
+    }
+   ],
+   "rounds": 3,
+   "flops": 16
+  }
+ },
+ "method": "big blind's flop-solved pot share / equity share per preflop line, iterated to a fixed point (pokerlab.solver.realization)"
+}
