@@ -214,6 +214,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 print(f"  {strategy:>10} vs {villain:<16} (already in {out}, skipped)", file=sys.stderr)
                 continue
             opponent = dict(extra.get(villain, {"type": villain}))
+            if villain in ("LBR", "LBR-call"):  # best response to this very strategy
+                opponent = {"type": "LBR", "params": {"target": strategy,
+                                                      "preflop": "call" if villain == "LBR-call" else "target"}}
             opponent["id"] = villain
             config = SimulationConfig(
                 name=f"bench_{strategy}_vs_{villain}", hands=args.deals, seed=args.seed, players=2,

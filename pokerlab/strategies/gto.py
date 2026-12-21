@@ -82,6 +82,7 @@ class GTOStrategy(Strategy):
         self.last_error: str | None = None
         self._hand_id: int | None = None
         self._correction = 0.0
+        self._shadow = False  # True when following another player's hand (see ``track``)
 
     # --- entry points ----------------------------------------------------------
 
@@ -105,6 +106,19 @@ class GTOStrategy(Strategy):
     def observe_hand(self, record) -> None:
         self.fallback.observe_hand(record)
 
+    def track(self, obs: Observation, seat: int) -> None:
+        """Shadow mode: follow the hand as the player in ``seat`` would, without deciding.
+
+        Used by best-response opponents (``agents.lbr``): a shadow copy of this
+        strategy, fed the same public history, rebuilds the ranges and solves the
+        real player computes, so the opponent knows its strategy (but not its cards).
+        That player's own actions are replayed with a fresh solve, as ``decide`` does.
+        """
+        self._shadow = True
+        if obs.hand_id != self._hand_id:
+            self._new_hand(obs, seat)
+        self._process(obs)
+
     def take_correction(self) -> float:
         value, self._correction = self._correction, 0.0
         return value
@@ -117,11 +131,11 @@ class GTOStrategy(Strategy):
 
     # --- per-hand state ----------------------------------------------------------
 
-    def _new_hand(self, obs: Observation) -> None:
+    def _new_hand(self, obs: Observation, seat: int | None = None) -> None:
         self._hand_id = obs.hand_id
         self._broken = False
         seats = sorted(obs.seat_positions)
-        self.me = obs.seat
+        self.me = obs.seat if seat is None else seat
         self.villain = next(s for s in seats if s != obs.seat)
         self.button = obs.button_seat
         self.bb_seat = next(s for s in seats if s != self.button)
@@ -278,7 +292,7 @@ class GTOStrategy(Strategy):
             return
         spot, node = self.spot, self.spot_node
         usable = (spot is not None and self.spot_street == a.street and spot.tree.nodes[node].kind == DECISION
-                  and spot.tree.nodes[node].player == actor)
+                  and spot.tree.nodes[node].player == actor and not (self._shadow and a.seat == self.me))
         if not usable:
             state = self._street_state(obs.history, k, obs)
             spot = self._solve(obs.board[: 2 + a.street], state, to_act=actor)

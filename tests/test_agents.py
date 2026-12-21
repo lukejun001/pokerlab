@@ -68,7 +68,7 @@ def test_strategy_loading():
 
 
 def test_create_agent_registry():
-    assert set(AGENT_TYPES) == set(ARCHETYPES) | {"Experimental", "Profile"}
+    assert set(AGENT_TYPES) == set(ARCHETYPES) | {"Experimental", "Profile", "LBR"}
     hero = create_agent("Experimental", "Hero", seed=1, params={"strategy": "archetype:Maniac"})
     assert hero.strategy.agent.archetype == "Maniac"
     with pytest.raises(ValueError):
