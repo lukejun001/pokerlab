@@ -403,6 +403,8 @@ strategy:
 | gto vs LBR-call (calls or checks every hand preflop) | +36 +/- 95 | 1,600 |
 | exploit vs LBR | -12 +/- 76 | 1,600 |
 | exploit vs LBR-call | -81 +/- 84 | 1,600 |
+| gto with measured per-class preflop (current default) vs LBR | +15 +/- 84 | 1,200 |
+| the same vs LBR-call | -8 +/- 98 | 1,200 |
 | gto with 3 solver iterations vs LBR (sanity check) | **-201 +/- 188** | 400 |
 
 LBR finds no profitable exploit of the GTO strategy: its winnings are
@@ -412,7 +414,11 @@ strategy is the more exposed one, as expected of opponent modeling: against
 LBR-call, whose preflop calls skew the statistics it adapts to, it loses
 81 +/- 84 bb/100, just short of significance. The sanity check shows it is not toothless: against the
 same strategy crippled to 3 iterations per solve it wins 2 big blinds a hand,
-mostly by shoving flops into a strategy that folds too much. This is a lower
+mostly by shoving flops into a strategy that folds too much. `bench` prints
+where LBR won its chips; against the current default its most profitable
+move is a turn overbet (1.25-2x pot, sizes the strategy only reaches by
+translation), worth about 6 big blinds in the 7-10% of hands where it uses
+it, though it loses overall. This is a lower
 bound, not a proof of low exploitability: LBR assumes the hand checks down
 after its action, so it cannot find multi-street exploits (for example
 against the equity estimate at the end of the flop and turn), and in this
