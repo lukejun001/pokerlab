@@ -430,7 +430,16 @@ baseline -65 +/- 68. Slumbot, a former computer poker competition winner, is
 probably ahead by around half a big blind a hand, though not yet
 significantly. Unlike LBR, it plays every street well, so this gap is where
 the remaining approximations (flop and turn valued by equity at the end of
-the street, two bet sizes, the preflop leaf model) are likely to show.
+the street, two bet sizes, the preflop leaf model) are likely to show. With
+the per-class preflop model (`results/slumbot_gto_v3.json`, 1,500 hands):
+raw -44 +/- 114, winnings minus baseline +55 +/- 86. That points the same
+way as the self-play result, but the change between the two runs is not
+significant on its own.
+
+**Other experiments.** A third bet size (1.5x pot overbet,
+`gto?bets=[0.33,0.75,1.5]`): -6 +/- 93 against LBR and +19 +/- 43 head-to-head
+against the default over 1,200 hands each, so the default keeps two sizes.
+Turn lookahead: see the table above.
 
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
 interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
