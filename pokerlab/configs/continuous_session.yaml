@@ -1,4 +1,5 @@
 # Cash-game session: stacks persist between hands; anyone below 40bb tops up to 100bb.
+# Stacks and opponent stats start fresh at each chunk, so each session lasts chunk_size hands.
 name: continuous_session
 hands: 10000
 seed: 2001

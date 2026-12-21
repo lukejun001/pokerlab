@@ -10,10 +10,11 @@ import multiprocessing as mp
 import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pokerlab.analysis.statistics import StatsCollector
+from pokerlab.history.profiles import ProfileSet
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.simulation.controller import ChunkResult, run_chunk
 
@@ -30,10 +31,15 @@ class BatchResult:
     workers: int
     chunks: int
     chunk_lineups: list[dict[int, str]]
+    profiles: ProfileSet | None = None  # when config.collect_profiles
+    diagnostics: dict[str, dict[str, float]] = field(default_factory=dict)  # agent id -> summed counters
 
     @property
     def hands(self) -> int:
         return self.stats.table.hands
+
+
+_BLAS_THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
 def chunk_plan(hands: int, chunk_size: int) -> list[tuple[int, int, int]]:
@@ -52,8 +58,11 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
     workers = max(1, min(workers, len(plan)))
     jobs = [(config, i, start, count, str(log_dir) if log_dir else None) for i, start, count in plan]
 
+    total_hands = config.hands * (config.players if config.duplicate else 1)
     stats = StatsCollector(big_blind=config.big_blind)
     lineups: list[dict[int, str]] = []
+    profiles = ProfileSet() if config.collect_profiles else None
+    diagnostics: dict[str, dict[str, float]] = {}
     started = time.perf_counter()
     done_hands = 0
     last_report = 0.0
@@ -61,23 +70,43 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
     def absorb(result: ChunkResult) -> None:
         nonlocal done_hands, last_report
         stats.merge(result.stats)
+        if profiles is not None and result.profiles is not None:
+            profiles.merge(result.profiles)
+        for agent_id, counters in result.diagnostics.items():
+            totals = diagnostics.setdefault(agent_id, {})
+            for key, value in counters.items():
+                totals[key] = totals.get(key, 0.0) + value
         lineups.append(result.seat_agents)
         done_hands += result.hands
         now = time.perf_counter()
-        if progress and (now - last_report > 2 or done_hands >= config.hands):
+        if progress and (now - last_report > 2 or done_hands >= total_hands):
             last_report = now
             rate = done_hands / max(now - started, 1e-9)
-            eta = (config.hands - done_hands) / rate if rate else 0
+            eta = (total_hands - done_hands) / rate if rate else 0
+            # A carriage return redraws the line in a terminal; in a log file each update is its own line.
+            interactive = sys.stderr.isatty()
             print(
-                f"\r  {done_hands:,}/{config.hands:,} hands  {rate:,.0f} hands/s  ETA {eta:,.0f}s   ",
-                end="", file=sys.stderr, flush=True,
+                f"{chr(13) if interactive else ''}  {done_hands:,}/{total_hands:,} hands  "
+                f"{rate:,.2f} hands/s  ETA {eta:,.0f}s   ",
+                end="" if interactive else "\n", file=sys.stderr, flush=True,
             )
 
     if workers == 1:
         for job in jobs:
             absorb(_job(job))
     else:
-        with mp.get_context("spawn").Pool(workers) as pool:
+        # One BLAS thread per worker: the solver's matrix products are small, and a thread pool in
+        # every worker oversubscribes the CPU. Spawned workers read these when numpy loads.
+        threads = {var: os.environ.get(var) for var in _BLAS_THREAD_VARS}
+        for var in _BLAS_THREAD_VARS:
+            os.environ.setdefault(var, "1")
+        try:
+            pool = mp.get_context("spawn").Pool(workers)
+        finally:
+            for var, value in threads.items():
+                if value is None:
+                    os.environ.pop(var, None)
+        with pool:
             results = pool.imap(_job, jobs, chunksize=1)
             for _ in jobs:
                 try:
@@ -97,4 +126,6 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         workers=workers,
         chunks=len(plan),
         chunk_lineups=lineups,
+        profiles=profiles,
+        diagnostics=diagnostics,
     )

@@ -23,12 +23,15 @@ class ExperimentalAgent(Agent):
         super().__init__(agent_id, seed, strategy=strategy, strategy_params=strategy_params)
         self.strategy = load_strategy(strategy, seed, **(strategy_params or {}))
 
-    def reset(self, seed: int | str) -> None:
-        super().reset(seed)
-        self.strategy.reset(seed)
-
     def act(self, observation: Observation) -> Action:
         return self.strategy.decide(observation)
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         self.strategy.observe_hand(record)
+
+    def take_correction(self) -> float:
+        return self.strategy.take_correction()
+
+    def diagnostics(self) -> dict[str, float]:
+        stats = getattr(self.strategy, "stats", None)
+        return {k: float(v) for k, v in stats.items()} if stats else {}

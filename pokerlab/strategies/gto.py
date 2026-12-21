@@ -1,0 +1,420 @@
+"""Heads-up game-theory strategy: solved preflop, re-solved postflop.
+
+Preflop it plays the heads-up preflop solution (``solver.preflop``) for the
+effective stack. Opponent sizes that are not in the solved tree are mapped to
+the neighbouring solved sizes with the pseudo-harmonic mapping (Ganzfried &
+Sandholm 2013). Postflop it keeps both players' ranges (1326 combo weights),
+updates them with the solved strategy after every action (optionally with a
+probability floor for the opponent, ``villain_floor``), and re-solves the
+current street from the exact game state at each decision
+(``solver.postflop.solve_spot``): exact on the river, depth-limited (equity at
+the end of the street) on the flop and turn.
+
+Only heads-up hands are solved; with more players, and if anything goes wrong
+inside a hand, it falls back to ``EquityStrategy`` and counts it in ``stats``.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from typing import Any
+
+import numpy as np
+
+from pokerlab.agents.heuristics import all_in, check_or_call
+from pokerlab.agents.preflop import hand_class
+from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.observations import ActionRecord, Observation, Street
+from pokerlab.solver.postflop import SpotSolution, solve_spot
+from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
+                                     solve_preflop)
+from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
+from pokerlab.solver.street import DECISION, Sizing, StreetTree
+from pokerlab.strategies.base import Strategy
+from pokerlab.strategies.heuristic import EquityStrategy
+
+TREE_BB = 100  # chips per big blind inside preflop trees
+_PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
+
+
+def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False) -> PreflopSolution:
+    """Cached preflop solution; ``measured`` uses per-line realization factors from
+    ``solver.realization`` when they exist for this stack depth."""
+    lines = measured_realization(stack_bb) if measured else None
+    key = (round(stack_bb), iterations, realization, bool(lines))
+    if key not in _PREFLOP_CACHE:
+        _PREFLOP_CACHE[key] = solve_preflop(round(stack_bb), iterations=iterations, oop_realization=realization,
+                                            lines=lines)
+    return _PREFLOP_CACHE[key]
+
+
+def pseudo_harmonic(x: float, a: float, b: float) -> float:
+    """Probability of mapping bet fraction ``x`` (between ``a`` and ``b``) to ``a``."""
+    if b <= a:
+        return 1.0
+    return ((b - x) * (1 + a)) / ((b - a) * (1 + x))
+
+
+class GTOStrategy(Strategy):
+    name = "gto"
+
+    def __init__(
+        self,
+        seed: int | str = 0,
+        postflop_iterations: int = 100,
+        flop_samples: int = 30,
+        preflop_iterations: int = 1500,
+        oop_realization: float = DEFAULT_REALIZATION,
+        min_weight: float = 1e-3,
+        bets: tuple[float, ...] = (0.33, 0.75),
+        raises: tuple[float, ...] = (1.0,),
+        max_raises: int = 3,
+        villain_floor: float = 0.0,
+        turn_lookahead: bool = False,
+        river_cards: int | None = None,
+        measured_preflop: bool = True,
+    ) -> None:
+        super().__init__(seed)
+        self.postflop_iterations = postflop_iterations
+        self.flop_samples = flop_samples
+        self.preflop_iterations = preflop_iterations
+        self.realization = oop_realization
+        self.min_weight = min_weight
+        self.sizing = Sizing(bets=tuple(bets), raises=tuple(raises), max_raises=max_raises)
+        # Opponent range updates use max(floor, P(action | hand)), so hands our model thinks the
+        # opponent would rarely play this way stay in the range (robustness to model error).
+        self.villain_floor = villain_floor
+        # Turn solves play the river out (solver.lookahead) instead of assuming a check-down.
+        self.turn_lookahead = turn_lookahead
+        self.river_cards = river_cards
+        # Preflop leaves use realization factors measured per line (solver.realization) if available.
+        self.measured_preflop = measured_preflop
+        self.fallback = EquityStrategy(seed=seed)
+        self.stats: Counter = Counter()
+        self.last_error: str | None = None
+        self._hand_id: int | None = None
+        self._correction = 0.0
+        self._shadow = False  # True when following another player's hand (see ``track``)
+
+    # --- entry points ----------------------------------------------------------
+
+    def decide(self, obs: Observation) -> Action:
+        self.stats["decisions"] += 1
+        if obs.num_players != 2:
+            self.stats["multiway_fallback"] += 1
+            return self.fallback.decide(obs)
+        try:
+            if obs.hand_id != self._hand_id:
+                self._new_hand(obs)
+            if self._broken:
+                return self.fallback.decide(obs)
+            return self._decide(obs)
+        except Exception as exc:  # never crash a run: finish this hand heuristically
+            self._broken = True
+            self.stats["fallback_hands"] += 1
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return self.fallback.decide(obs)
+
+    def observe_hand(self, record) -> None:
+        self.fallback.observe_hand(record)
+
+    def track(self, obs: Observation, seat: int) -> None:
+        """Shadow mode: follow the hand as the player in ``seat`` would, without deciding.
+
+        Used by best-response opponents (``agents.lbr``): a shadow copy of this
+        strategy, fed the same public history, rebuilds the ranges and solves the
+        real player computes, so the opponent knows its strategy (but not its cards).
+        That player's own actions are replayed with a fresh solve, as ``decide`` does.
+        """
+        self._shadow = True
+        if obs.hand_id != self._hand_id:
+            self._new_hand(obs, seat)
+        self._process(obs)
+
+    def take_correction(self) -> float:
+        value, self._correction = self._correction, 0.0
+        return value
+
+    def _note_luck(self, values: dict[str, float], probs: dict[str, float], chosen: str) -> None:
+        """AIVAT action term: value of the sampled action minus the policy's average value."""
+        total = sum(max(0.0, p) for p in probs.values()) or 1.0
+        expected = sum(max(0.0, probs[a]) / total * v for a, v in values.items())
+        self._correction += values[chosen] - expected
+
+    # --- per-hand state ----------------------------------------------------------
+
+    def _new_hand(self, obs: Observation, seat: int | None = None) -> None:
+        self._hand_id = obs.hand_id
+        self._broken = False
+        seats = sorted(obs.seat_positions)
+        self.me = obs.seat if seat is None else seat
+        self.villain = next(s for s in seats if s != obs.seat)
+        self.button = obs.button_seat
+        self.bb_seat = next(s for s in seats if s != self.button)
+        self.pre_player = {self.button: 0, self.bb_seat: 1}  # preflop tree: small blind (button) first
+        self.post_player = {self.bb_seat: 0, self.button: 1}  # postflop: big blind out of position
+        self.big_blind = obs.big_blind
+        self.start_stack = {s: obs.stacks[s] + obs.bets[s] for s in seats}
+        effective = min(self.start_stack.values()) / self.big_blind
+        self.preflop = preflop_solution(effective, self.preflop_iterations, self.realization, self.measured_preflop)
+        self.scale = self.big_blind / TREE_BB  # engine chips per preflop-tree chip
+        self.pf_node = 0
+        self.pf_path: list[tuple[int, int]] = []
+        self.processed = 0
+        self.ranges: list[np.ndarray] | None = None
+        self.range_street = Street.PREFLOP
+        self.spot: SpotSolution | None = None
+        self.spot_node = 0
+        self.spot_street: Street | None = None
+        self.pending: tuple | None = None
+
+    # --- decisions ---------------------------------------------------------------
+
+    def _decide(self, obs: Observation) -> Action:
+        self._process(obs)
+        if obs.street == Street.PREFLOP:
+            node = self.preflop.tree.nodes[self.pf_node]
+            if node.kind != DECISION or node.player != self.pre_player[self.me]:
+                raise RuntimeError("preflop tree out of sync")
+            probs = self.preflop.strategy(self.pf_node, hand_class(obs.hole_cards))
+            label = self._sample(probs)
+            self._note_luck(self._preflop_values(hand_class(obs.hole_cards)), probs, label)
+            self.pending = ("pre", self.pf_node, node.actions.index(label))
+            return self._to_action(obs, label, node.amounts[node.actions.index(label)], preflop=True,
+                                   tree_call_level=max(node.bets))
+        self._enter_street(obs.street, obs.board)
+        state = self._street_state(obs.history, len(obs.history), obs)
+        spot = self._solve(obs.board, state, to_act=self.post_player[self.me])
+        self.stats["solves"] += 1
+        probs = spot.strategy(0, combo_index(obs.hole_cards))
+        label = self._sample(probs)
+        values = self._spot_values(spot, combo_index(obs.hole_cards))
+        if values:
+            self._note_luck(values, probs, label)
+        self.spot, self.spot_node, self.spot_street = spot, 0, obs.street
+        self.pending = ("post", spot, 0, label)
+        root = spot.tree.nodes[0]
+        return self._to_action(obs, label, root.amounts[root.actions.index(label)], preflop=False)
+
+    def _preflop_values(self, label: str) -> dict[str, float]:
+        """Expected chips of each action at the current preflop node for one hand class."""
+        solver = self.preflop.solver
+        node = self.preflop.tree.nodes[self.pf_node]
+        me = node.player
+        reach_o = self.preflop.range_after(self.pf_path, 1 - me)
+        k = CLASSES.index(label)
+        mass = solver.payoffs.mass(me, reach_o)[k]
+        if mass <= 0:
+            return {a: 0.0 for a in node.actions}
+        return {a: solver._values(child, me, reach_o, False)[k] / mass * self.scale
+                for a, child in zip(node.actions, node.children)}
+
+    def _spot_values(self, spot: SpotSolution, combo: int) -> dict[str, float]:
+        """Expected chips of each root action for our combo in a solved spot (empty if not in range)."""
+        solver = spot.solver
+        root = spot.tree.nodes[0]
+        me = root.player
+        where = np.flatnonzero(spot.combos[me] == combo)
+        if not len(where):
+            return {}
+        reach_o = solver.ranges[1 - me]
+        mass = solver.payoffs.mass(me, reach_o)[where[0]]
+        if mass <= 0:
+            return {}
+        return {a: solver._values(child, me, reach_o, False)[where[0]] / mass
+                for a, child in zip(root.actions, root.children)}
+
+    def _sample(self, probs: dict[str, float]) -> str:
+        r, acc = self.rng.random(), 0.0
+        labels = list(probs)
+        total = sum(max(0.0, p) for p in probs.values()) or 1.0
+        for label in labels:
+            acc += max(0.0, probs[label]) / total
+            if r < acc:
+                return label
+        return labels[-1]
+
+    def _to_action(self, obs: Observation, label: str, amount: float, preflop: bool,
+                   tree_call_level: float = 0.0) -> Action:
+        if label == "fold":
+            return Action.fold() if obs.can(ActionType.FOLD) else check_or_call(obs)
+        if label in ("check", "call"):
+            return check_or_call(obs)
+        if label == "allin":
+            return all_in(obs)
+        kind = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+        if not obs.can(kind):
+            return check_or_call(obs)
+        if preflop:
+            actual_level = obs.current_bet
+            tree_level = tree_call_level * self.scale
+            target = amount * self.scale
+            if tree_level > self.big_blind and actual_level > 0:  # re-raise: keep the solved multiple
+                target = amount / tree_call_level * actual_level
+        else:
+            target = amount
+        target = int(round(max(obs.min_raise_to, min(obs.max_raise_to, target))))
+        return Action(kind, target)
+
+    # --- history processing --------------------------------------------------------
+
+    def _process(self, obs: Observation) -> None:
+        history = obs.history
+        while self.processed < len(history):
+            k = self.processed
+            a = history[k]
+            if a.street == Street.PREFLOP:
+                self._process_preflop(a)
+            else:
+                self._enter_street(a.street, obs.board[: 2 + a.street])
+                self._process_postflop(obs, k, a)
+            self.processed += 1
+
+    def _process_preflop(self, a: ActionRecord) -> None:
+        node = self.preflop.tree.nodes[self.pf_node]
+        if a.seat == self.me and self.pending and self.pending[0] == "pre" and self.pending[1] == self.pf_node:
+            idx = self.pending[2]
+        else:
+            idx = self._map_action(self.preflop.tree, self.pf_node, a, a.amount / self.scale
+                                   if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
+        self.pf_path.append((self.pf_node, idx))
+        self.pf_node = node.children[idx]
+        self.pending = None
+
+    def _enter_street(self, street: Street, board: tuple[int, ...]) -> None:
+        if self.ranges is None:
+            ranges = [np.zeros(1326), np.zeros(1326)]
+            for seat, pre in self.pre_player.items():
+                reach = self.preflop.range_after(self.pf_path, pre)
+                ranges[self.post_player[seat]] = expand_classes(dict(zip(CLASSES, reach)))
+            self.ranges = ranges
+        if street != self.range_street:
+            mask = card_mask(board)
+            self.ranges = [r * mask for r in self.ranges]
+            self.range_street = street
+            self.spot = None
+
+    def _process_postflop(self, obs: Observation, k: int, a: ActionRecord) -> None:
+        actor = self.post_player[a.seat]
+        if a.seat == self.me and self.pending and self.pending[0] == "post":
+            _, spot, node, label = self.pending
+            idx = spot.tree.nodes[node].actions.index(label)
+            self._apply(spot, node, idx, actor)
+            self.pending = None
+            return
+        spot, node = self.spot, self.spot_node
+        usable = (spot is not None and self.spot_street == a.street and spot.tree.nodes[node].kind == DECISION
+                  and spot.tree.nodes[node].player == actor and not (self._shadow and a.seat == self.me))
+        if not usable:
+            state = self._street_state(obs.history, k, obs)
+            spot = self._solve(obs.board[: 2 + a.street], state, to_act=actor)
+            self.stats["solves"] += 1
+            node = 0
+            self.spot_street = a.street
+        idx = self._map_action(spot.tree, node, a, a.amount if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
+        self._apply(spot, node, idx, actor)
+
+    def _apply(self, spot: SpotSolution, node: int, idx: int, actor: int) -> None:
+        probs = spot.full_strategy(node)[idx]
+        if actor == self.post_player[self.villain] and self.villain_floor > 0:
+            probs = np.maximum(probs, self.villain_floor)
+        updated = self.ranges[actor] * probs
+        if updated.sum() > 1e-9 * self.ranges[actor].sum():
+            self.ranges[actor] = updated
+        else:  # an action the solution never takes: keep the range rather than empty it
+            self.stats["off_model"] += 1
+        self.spot = spot
+        self.spot_node = spot.tree.nodes[node].children[idx]
+
+    def _map_action(self, tree: StreetTree, node_id: int, a: ActionRecord, amount: float) -> int:
+        node = tree.nodes[node_id]
+        labels = node.actions
+        if a.type is ActionType.FOLD:
+            return labels.index("fold") if "fold" in labels else labels.index("check")
+        if a.type in (ActionType.CHECK, ActionType.CALL):
+            for label in ("call", "check") if a.type is ActionType.CALL else ("check", "call"):
+                if label in labels:
+                    return labels.index(label)
+        sizes = [(i, node.amounts[i]) for i, label in enumerate(labels) if label.startswith(("bet", "raise")) or label == "allin"]
+        if not sizes:
+            self.stats["off_tree"] += 1
+            return labels.index("call") if "call" in labels else labels.index("check")
+        if a.all_in and "allin" in labels:
+            return labels.index("allin")
+        b_p, b_o = node.bets[node.player], node.bets[1 - node.player]
+        pot = tree.pot + b_p + b_o + (b_o - b_p)
+
+        def frac(t: float) -> float:
+            return (t - b_o) / max(pot, 1e-9)
+
+        x = frac(amount)
+        sizes.sort(key=lambda s: s[1])
+        below = [s for s in sizes if frac(s[1]) <= x]
+        above = [s for s in sizes if frac(s[1]) >= x]
+        if not below:
+            return above[0][0]
+        if not above:
+            return below[-1][0]
+        lo, hi = below[-1], above[0]
+        if lo[0] == hi[0]:
+            return lo[0]
+        if not math.isclose(frac(lo[1]), x, rel_tol=0.05) and not math.isclose(frac(hi[1]), x, rel_tol=0.05):
+            self.stats["translated"] += 1
+        return lo[0] if self.rng.random() < pseudo_harmonic(x, frac(lo[1]), frac(hi[1])) else hi[0]
+
+    # --- game state ------------------------------------------------------------------
+
+    def _street_state(self, history: tuple[ActionRecord, ...], upto: int, obs: Observation) -> dict[str, Any]:
+        """Pot, bets, chips behind and betting status just before ``history[upto]``
+        (or now, if ``upto == len(history)``), for the street that action is on."""
+        street = history[upto].street if upto < len(history) else obs.street
+        committed = dict.fromkeys(self.start_stack, 0.0)
+        bets = dict.fromkeys(self.start_stack, 0.0)
+        bets[self.button], bets[self.bb_seat] = self.big_blind / 2, self.big_blind
+        current = Street.PREFLOP
+        acted = dict.fromkeys(self.start_stack, False)
+        raises, last_raise = 0, 0.0
+        for a in history[:upto]:
+            if a.street != current:
+                for s in committed:
+                    committed[s] += bets[s]
+                bets = dict.fromkeys(self.start_stack, 0.0)
+                acted = dict.fromkeys(self.start_stack, False)
+                raises, last_raise, current = 0, 0.0, a.street
+            if a.type in (ActionType.BET, ActionType.RAISE):
+                other = max(bets.values())
+                last_raise = max(last_raise, a.amount - other)
+                bets[a.seat] = a.amount
+                raises += 1
+            elif a.type is ActionType.CALL:
+                bets[a.seat] += a.amount
+            acted[a.seat] = True
+        if current != street:  # first action of a new street
+            for s in committed:
+                committed[s] += bets[s]
+            bets = dict.fromkeys(self.start_stack, 0.0)
+            acted = dict.fromkeys(self.start_stack, False)
+            raises, last_raise = 0, 0.0
+        p0, p1 = self.bb_seat, self.button
+        return {
+            "pot": committed[p0] + committed[p1],
+            "bets": (bets[p0], bets[p1]),
+            "behind": (self.start_stack[p0] - committed[p0] - bets[p0], self.start_stack[p1] - committed[p1] - bets[p1]),
+            "acted": (acted[p0], acted[p1]),
+            "raises": raises,
+            "last_raise": last_raise,
+        }
+
+    def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None) -> SpotSolution:
+        return solve_spot(
+            tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
+            self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
+            iterations=self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
+            locks=locks if locks is not None else self._locks(to_act),
+            lookahead=self.turn_lookahead, river_cards=self.river_cards,
+        )
+
+    def _locks(self, to_act: int):
+        """Hook for exploitative subclasses: node locks for the opponent."""
+        return None

@@ -74,7 +74,7 @@ def build_table(samples: int, seed: int = 7, processes: int | None = None) -> di
 
 @lru_cache(maxsize=1)
 def _table() -> dict[str, list[float]]:
-    return json.loads(DATA_PATH.read_text())["equity"]
+    return json.loads(DATA_PATH.read_text(encoding="utf-8"))["equity"]
 
 
 @lru_cache(maxsize=1)
@@ -110,7 +110,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
     DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DATA_PATH.write_text(json.dumps(build_table(args.samples, args.seed), indent=1))
+    DATA_PATH.write_text(json.dumps(build_table(args.samples, args.seed), indent=1), encoding="utf-8")
     print(f"wrote {DATA_PATH}")
 
 

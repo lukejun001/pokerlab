@@ -11,7 +11,9 @@ whole-hand rake caps, batch execution, statistics and reports.
 
 ## Install
 
-Python 3.11 or newer.
+Python 3.11 or newer. The commands below use macOS/Linux paths; on Windows
+replace `.venv/bin/` with `.venv\Scripts\` (for example
+`.venv\Scripts\python -m pokerlab presets`) and use `python` instead of `python3`.
 
 ```bash
 python3 -m venv .venv
@@ -28,7 +30,7 @@ python3 -m venv .venv
 ```
 
 ```bash
-.venv/bin/python -m pokerlab simulate --config configs/default.yaml
+.venv/bin/python -m pokerlab simulate --config pokerlab/configs/default.yaml
 ```
 
 ```bash
@@ -49,11 +51,11 @@ python3 -m venv .venv
 
 | option | meaning |
 |---|---|
-| `--preset NAME` | a config from `configs/` |
+| `--preset NAME` | a bundled preset from `pokerlab/configs/` |
 | `--hands`, `--players`, `--seed` | override the config |
 | `--workers N` | processes; `0` = all cores. Results do not depend on N |
-| `--mode independent\|continuous` | reset stacks every hand, or keep them with rebuys |
-| `--rake 4 --rake-cap 150` | percentage and cap in chips (`--rake-cap -1` = uncapped) |
+| `--mode independent\|continuous` | reset stacks every hand, or keep them with rebuys (stacks still reset at each chunk; see below) |
+| `--rake 4 --rake-cap 150` | percentage (4 = 4%, 0.5 = 0.5%) and cap in chips (`--rake-cap -1` = uncapped) |
 | `--small-blind`, `--big-blind`, `--stack-bb` | blind level and stack depth |
 | `--seats fixed\|rotate\|shuffle` | how the lineup is seated in each chunk |
 | `--strategy SPEC` | swap the experimental agent's strategy (see below) |
@@ -70,7 +72,7 @@ python3 -m venv .venv
 | D | `aggressive_table` | Hero vs five LAGs and three Maniacs |
 | E | `mixed_table` | One of each archetype, seats shuffled per chunk |
 | F | `position_benchmark` | Lineup rotates one seat per chunk; report breaks results down by seat and position |
-| | `continuous_session` | Persistent stacks, top-up to 100bb below 40bb |
+| | `continuous_session` | Persistent stacks within each 2,000-hand chunk, top-up to 100bb below 40bb |
 | | `heads_up` | Hero vs Balanced, rake cap by players dealt in |
 | | `default` | 9-handed $25/$50, 100bb, 4% capped at 3bb, no flop no drop |
 
@@ -92,18 +94,38 @@ pokerlab/
     preflop.py       169-class preflop equity table (data/preflop_equity.json)
     opponents.py     the eight archetypes
     experimental.py  ExperimentalAgent: delegates to a Strategy
+    profile.py       ProfileAgent: plays to measured frequencies (fitted to real players)
   strategies/
     base.py          Strategy interface and loader
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
+    gto.py           GTOStrategy: heads-up solved preflop, re-solved postflop
+    exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies
+  solver/
+    tree.py, cfr.py  explicit game trees and CFR / CFR+
+    best_response.py exact best responses and exploitability
+    games.py         Kuhn and Leduc poker (known solutions, used to verify the solver)
+    ranges.py        1326-combo ranges and equity matrices
+    street.py        one street of heads-up betting, solved range vs range (vectorized CFR+)
+    postflop.py      card-exact payoffs and solve_spot
+    preflop.py       heads-up preflop over 169 classes (data/class_equity.json)
+  connectors/
+    slumbot.py       play against Slumbot's public heads-up API
   simulation/
     configurations.py  config loading, presets, overrides
     controller.py      runs one chunk: seating, button, stacks, rebuys, public stats
     batch.py           chunk plan, worker pool, stall timeout
   analysis/
     statistics.py    per-agent and table stats (mergeable)
+    luck.py          unbiased luck adjustment (board cards, own sampling)
     reporting.py     terminal report, CSV/JSON export
+  history/
+    records.py       HandRecord: one hand, from a file or a simulation
+    phh.py           PHH/PHHS importer (replayed through PokerKit)
+    profiles.py      per-player tendencies (mergeable counts)
+    fitting.py       calibrate Profile agents to real players
+    report.py        profile and fit tables
+  configs/           experiment presets (YAML), shipped as package data
   cli.py
-configs/             experiment presets (YAML)
 tests/               pytest suite
 ```
 
@@ -139,6 +161,11 @@ agents with seeds derived from `(seed, chunk)`, and cards depend only on
 workers give identical numbers (checked in tests and at 10,000 hands). Two
 configs with the same seed see the same cards hand for hand, which makes A/B
 comparisons much less noisy than independent samples.
+
+The same rule applies in continuous mode: stacks, rebuys and the public
+opponent stats agents see all start fresh at every chunk boundary, so a
+"session" is at most `chunk_size` hands long. Raise `chunk_size` for longer
+sessions (fewer chunks means less parallelism).
 
 ## Rake
 
@@ -208,6 +235,232 @@ lineup:
 Measured over 100,000 hands, the styles come out as intended (VPIP/PFR):
 Nit 6.6/4.4, TAG 14.2/11.0, LAG 23.4/18.4, CallingStation 44.4/2.9, Maniac
 53.0/43.9, LoosePassive 33.1/3.1. They are test opponents, not strong players.
+
+## Real hand histories
+
+pokerlab can learn its opponents from real hands. `profile` imports hand
+histories in the [PHH format](https://phh.readthedocs.io) and measures every
+player; `fit` builds a `Profile` agent for each chosen player and calibrates it
+by simulation until it plays at the same frequencies; the result is a table
+config you can simulate Hero against.
+
+A free source is [uoftcprg/phh-dataset](https://github.com/uoftcprg/phh-dataset)
+(MIT). Its `data/pluribus` folder holds the 10,000 six-handed hands Pluribus
+played against professionals, with every hole card. The repository is large,
+so fetch only that folder (`datasets/` is git-ignored):
+
+```bash
+git clone --filter=blob:none --sparse --depth 1 https://github.com/uoftcprg/phh-dataset.git datasets/phh-dataset
+```
+
+```bash
+git -C datasets/phh-dataset sparse-checkout set data/pluribus
+```
+
+```bash
+.venv/bin/python -m pokerlab profile datasets/phh-dataset/data/pluribus --out results/pluribus_profiles.json
+```
+
+```bash
+.venv/bin/python -m pokerlab fit results/pluribus_profiles.json --players "Pluribus,MrBlue,MrOrange,Bill,MrPink" --out results/pluribus_table.yaml
+```
+
+```bash
+.venv/bin/python -m pokerlab simulate --config results/pluribus_table.yaml --hands 20000
+```
+
+**What is measured** (`history/profiles.py`): VPIP, PFR, raise-first-in and
+open-limp by position, cold calls and big blind defense against one raise,
+3-bets, the opener's fold/call/4-bet against a 3-bet, open and 3-bet sizes,
+and per street the bet frequency when no bet is faced, fold/call/raise
+frequencies when facing one, and bet size as a share of the pot. Rates are
+counted with their own opportunities and shrunk toward the pooled population
+when a player has few of them.
+
+**How fitting works** (`history/fitting.py`): the `Profile` agent uses the
+shared preflop range model, with per-position open-limps, and postflop ranks
+its hand against random holdings, betting or raising the top of that ranking
+(plus a share of bluffs), folding the bottom and calling the rest. Because
+hands that reach the turn are stronger than random, the parameters are not the
+frequencies; each calibration run simulates the fitted table, measures it with
+the same profile code and moves every parameter toward its target. A final run
+on fresh cards reports the error. On the Pluribus players five runs of 4,000
+hands reach a mean error of about 2-3 percentage points over 21 stats, most of
+it turn and river noise.
+
+**Other sources.** Any PHH or PHHS file works. PokerKit can convert several
+sites' text hand histories to PHH (`HandHistory.from_pokerstars` and others),
+so your own downloaded hands can be added with a small converter. The full
+version of the dataset on [Zenodo](https://doi.org/10.5281/zenodo.10796885)
+adds 36 million anonymized 2009 online hands (25NL-1000NL), which is a much
+larger population, but expect long imports: replaying through PokerKit runs at
+roughly 170 hands per second on one core.
+
+**Limits.** Only frequencies are fitted. Which hands a player bets, calls or
+shows down with, and how sizes vary with hand strength, are not modeled yet;
+the hole cards in the data make that the natural next step. Pluribus-game
+players are strong professionals: a population of play-money players will
+look very different.
+
+## Game theory: solvers, GTO and exploitation
+
+The heads-up stack is built in layers, each checked before the next relies
+on it. Exploitability (what a perfect opponent would win against a strategy)
+is the yardstick throughout.
+
+| layer | status | how it is checked |
+|---|---|---|
+| CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
+| River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
+| Flop and turn spots | **approximate**: the street is solved exactly, later streets are valued at their raw equity (no further betting) | exploitability is exact for that simplified game only |
+| Turn lookahead (`solver/lookahead.py`, opt-in) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations) and moves value to the player in position. Head-to-head against the plain strategy: -10 +/- 50 bb/100 over 1,200 duplicate hands, at about ten times the cost of a turn solve, so it stays off |
+| Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
+| Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
+| Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
+| `GTOStrategy` | heads-up only; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
+
+**Commands.**
+
+```bash
+.venv/bin/python -m pokerlab simulate --preset heads_up --strategy gto --duplicate --hands 400
+```
+
+```bash
+.venv/bin/python -m pokerlab bench --strategies equity,gto,exploit --villains TAG,LAG,CallingStation,Maniac,Nit,Balanced
+```
+
+```bash
+.venv/bin/python -m pokerlab slumbot --hands 200 --strategy gto --out results/slumbot_gto.json
+```
+
+`--duplicate` plays every deal once per seat rotation so the cards cancel
+out; error bars are computed from per-deal results. `--luck-adjust` (on by
+default in `bench`) also reports a luck-adjusted win rate (`analysis/luck.py`,
+the chance and own-action parts of AIVAT): each board card's luck, the change
+in equity times the pot, is subtracted, and so is the luck of the solver
+strategies' own random choices, the value of the sampled action minus the
+policy's average. Both terms have mean exactly zero, so the estimate stays
+unbiased. `bench` runs heads-up
+duplicate matches for each strategy against each opponent (`--table` adds the
+ids of a fitted table as opponents). `slumbot` plays Slumbot's public
+heads-up API (200bb, blinds 50/100, no account). It reports raw winnings,
+Slumbot's `baseline_winnings`, and winnings minus baseline. Slumbot does not
+document the baseline; per hand it correlates only about 0.5 with our
+winnings and is no less noisy, which fits "what Slumbot would have won with
+our cards" better than a variance-reduced score of ours, so winnings minus
+baseline is the comparison to use (earlier versions of this README read the
+baseline the other way).
+
+**Variants and opponents.** Any strategy name takes parameters as
+`name?key=value&...`, e.g. `gto?turn_lookahead=true` or
+`gto?postflop_iterations=200`. `bench` opponents can be `LBR` (best response
+to the strategy under test, playing the solved preflop), `LBR-call` (the same
+but calling or checking every hand preflop, which tests the preflop ranges
+the strategy assumes) or `strategy:<spec>` for self-play, e.g.
+`--strategies "gto?turn_lookahead=true" --villains strategy:gto`.
+
+**Speed.** With full preflop ranges and 100 iterations a solve takes about
+2.4 s on the flop, 2.6 s on the turn and 1.7 s on the river (one core; real
+ranges are narrower). The solver sweeps the tree level by level and values
+all terminals of a pass with one matrix product. A turn solve with lookahead
+costs about ten times a plain one. `GTOStrategy` averages roughly a second
+per heads-up hand; LBR roughly doubles that, since it re-solves the target's
+spots. Preflop solutions are solved once per process and cached.
+
+**Benchmark results** (`results/bench_long.json`): heads-up, 100bb, no rake,
+1,200 deals (2,400 hands) per match in duplicate, luck-adjusted, bb/100 for
+Hero with 95% intervals. MrBlue is the fitted profile of a Pluribus-game
+professional (see Real hand histories).
+
+| strategy | TAG | LAG | CallingStation | Nit | MrBlue | average |
+|---|---|---|---|---|---|---|
+| gto | +19 +/- 39 | **+65 +/- 47** | -20 +/- 74 | **+34 +/- 18** | +19 +/- 41 | **+23 +/- 21** |
+| exploit | -5 +/- 44 | +46 +/- 49 | **+153 +/- 91** | **+28 +/- 21** | +27 +/- 47 | **+50 +/- 25** |
+| equity | -7 +/- 13 | +22 +/- 28 | **+50 +/- 25** | **+9 +/- 6** | **-24 +/- 23** | **+10 +/- 9** |
+
+Bold intervals exclude zero. Over the five opponents both solver strategies
+win on average. The clearest single comparison is exploitation against the
+calling station: +173 +/- 117 bb/100 better than the GTO strategy, which
+does not adjust to a player who never folds. Exploit beats the equity
+baseline on average (+40 +/- 26); GTO's edge over it (+13 +/- 23) is not
+yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
++52.8 +/- 151 bb/100 raw, too few hands to say anything (see the Slumbot
+results below for a longer run). These numbers measure results against particular opponents, not
+exploitability; the local best response below measures the latter.
+
+**Exploitability: local best response** (`results/bench_lbr.json`): LBR
+knows the strategy (through a shadow copy) but not its cards, and bets,
+raises, calls or folds greedily against the strategy's actual range and fold
+frequencies, with extra sizes the strategy never solved (half pot, 1.25x
+and 2x pot). Heads-up, 100bb, duplicate, luck-adjusted, bb/100 for the
+strategy:
+
+| strategy | vs LBR | hands |
+|---|---|---|
+| gto vs LBR | +21 +/- 87 | 1,600 |
+| gto vs LBR-call (calls or checks every hand preflop) | +36 +/- 95 | 1,600 |
+| exploit vs LBR | -12 +/- 76 | 1,600 |
+| exploit vs LBR-call | -81 +/- 84 | 1,600 |
+| gto with measured per-class preflop (current default) vs LBR | +15 +/- 84 | 1,200 |
+| the same vs LBR-call | -8 +/- 98 | 1,200 |
+| gto with 3 solver iterations vs LBR (sanity check) | **-201 +/- 188** | 400 |
+
+LBR finds no profitable exploit of the GTO strategy: its winnings are
+statistically zero, also when it enters every pot preflop so that the
+strategy's assumed opponent ranges are wrong (LBR-call). The exploit
+strategy is the more exposed one, as expected of opponent modeling: against
+LBR-call, whose preflop calls skew the statistics it adapts to, it loses
+81 +/- 84 bb/100, just short of significance. The sanity check shows it is not toothless: against the
+same strategy crippled to 3 iterations per solve it wins 2 big blinds a hand,
+mostly by shoving flops into a strategy that folds too much. `bench` prints
+where LBR won its chips; against the current default its most profitable
+move is a turn overbet (1.25-2x pot, sizes the strategy only reaches by
+translation), worth about 6 big blinds in the 7-10% of hands where it uses
+it, though it loses overall. This is a lower
+bound, not a proof of low exploitability: LBR assumes the hand checks down
+after its action, so it cannot find multi-street exploits (for example
+against the equity estimate at the end of the flop and turn), and in this
+version it plays the strategy's own preflop.
+
+**Slumbot** (`results/slumbot_gto_v2.json`, 200bb, 2,000 hands of the GTO
+strategy, 95% intervals): raw -36 +/- 80 bb/100; winnings minus Slumbot's
+baseline -65 +/- 68. Slumbot, a former computer poker competition winner, is
+probably ahead by around half a big blind a hand, though not yet
+significantly. Unlike LBR, it plays every street well, so this gap is where
+the remaining approximations (flop and turn valued by equity at the end of
+the street, two bet sizes, the preflop leaf model) are likely to show. With
+the per-class preflop model (`results/slumbot_gto_v3.json`, 1,500 hands):
+raw -44 +/- 114, winnings minus baseline +55 +/- 86. That points the same
+way as the self-play result, but the change between the two runs is not
+significant on its own.
+
+**Other experiments.** A third bet size (1.5x pot overbet,
+`gto?bets=[0.33,0.75,1.5]`): -6 +/- 93 against LBR and +19 +/- 43 head-to-head
+against the default over 1,200 hands each, so the default keeps two sizes.
+Turn lookahead: see the table above.
+
+Variance reduction on these runs: luck adjustment cut the GTO strategy's
+interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
+mostly the opponent's own random choices in big pots, which only full AIVAT
+(the opponent's action probabilities) could remove; that is possible for this
+repository's own bots but not for Slumbot or people.
+
+One known weakness: opponent ranges
+are updated as if the opponent played the solved strategy, so errors compound
+against players who do not (a calling station keeps hands the model has
+discarded). `villain_floor` (e.g. 0.1) keeps a minimum probability for every
+opponent action when updating ranges; it is off by default until benchmarks
+show whether it helps.
+
+**Not done, and why.** A full heads-up blueprint (solving the whole game
+ahead of time, as Libratus did) is far beyond pure Python; the re-solving
+approach here is what such bots do at the table, but without a blueprint the
+flop and turn leaves are equity estimates. Six-handed play has no
+equilibrium guarantee at all and needs Pluribus-scale compute; the GTO and
+exploit strategies fall back to `EquityStrategy` when more than two players
+are in the hand.
 
 ## Extending
 
@@ -285,6 +538,13 @@ is a compiled evaluator package (for example `phevaluator` or `eval7`) behind
   the exact "unraked" counterfactual by a fraction of a chip.
 - In continuous mode, stats and the confidence interval treat hands as
   independent even though stacks carry over.
+- Continuous mode resets stacks and opponent stats every `chunk_size` hands
+  (see Reproducibility), so it does not model one unbroken session.
 - Opponent ranges in `equity_vs_ranges` are top-X% by preflop strength. Real
   ranges are not linear (they include suited connectors and bluffs).
-- No antes or straddles, and one board only (no run-it-twice).
+- No antes or straddles, and one board only (no run-it-twice). Imported hands
+  with a straddle are kept, but their positions are labeled as if unstraddled.
+- Imported hand histories are replayed on one core (about 170 hands/s).
+- The solver strategies are heads-up only, use a small bet-size abstraction
+  (33% and 75% pot bets, pot-size raises, all-in), and value flop and turn
+  spots with equity at the end of the street. Exploitation is postflop only.

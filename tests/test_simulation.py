@@ -153,3 +153,67 @@ def test_cli_strategy_override(capsys):
     assert main(["simulate", "--hands", "20", "--quiet", "--no-export", "--strategy", "archetype:Nit",
                  "--rake", "0"]) == 0
     assert "Rake:              none" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flag, expected", [("4", 0.04), ("0.5", 0.005), ("1", 0.01)])
+def test_cli_rake_is_always_a_percentage(tmp_path, flag, expected):
+    out = tmp_path / "rake"
+    assert main(["simulate", "--hands", "10", "--chunk-size", "10", "--quiet", "--rake", flag,
+                 "--out", str(out)]) == 0
+    data = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert data["table"]["rake"]["percentage"] == pytest.approx(expected)
+
+
+def test_cli_rejects_rake_over_100():
+    with pytest.raises(SystemExit):
+        main(["simulate", "--hands", "10", "--quiet", "--no-export", "--rake", "150"])
+
+
+def test_presets_ship_inside_the_package():
+    import pokerlab
+    from pathlib import Path
+
+    from pokerlab.simulation.configurations import CONFIG_DIR
+
+    assert CONFIG_DIR.parent == Path(pokerlab.__file__).resolve().parent
+    assert {p.stem for p in list_presets()} >= {"default", "zero_rake", "continuous_session"}
+
+
+def test_report_headers_are_ascii():
+    render_report(run_batch(small(hands=40), progress=False)).encode("ascii")
+
+
+def test_duplicate_mode_plays_every_seat_of_every_deal():
+    config = small(players=3, hands=60, chunk_size=30, duplicate=True)
+    result = run_batch(config, progress=False)
+    assert result.stats.table.hands == 180
+    for stats in result.stats.agents.values():
+        assert stats.hands == 180
+        assert {seat: b.hands for seat, b in stats.by_seat.items()} == {0: 60, 1: 60, 2: 60}
+        assert stats.duplicate_deals == 60
+    assert sum(s.net for s in result.stats.agents.values()) == -result.stats.table.rake
+    assert "Duplicate:" in render_report(result)
+
+
+def test_duplicate_mode_is_deterministic_across_workers():
+    one = run_batch(small(players=3, hands=80, chunk_size=20, duplicate=True), progress=False)
+    many = run_batch(small(players=3, hands=80, chunk_size=20, duplicate=True, workers=3), progress=False)
+    assert summaries(one) == summaries(many)
+
+
+def test_duplicate_requires_independent_mode():
+    with pytest.raises(ValueError):
+        small(duplicate=True, mode="continuous")
+
+
+def test_batch_collects_agent_diagnostics():
+    from pokerlab.simulation.configurations import SimulationConfig
+
+    config = SimulationConfig(name="diag", hands=2, players=2, workers=1, duplicate=True,
+                              rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero",
+                                       "params": {"strategy": "gto?postflop_iterations=20&flop_samples=6"}},
+                                      {"type": "TAG", "id": "TAG"}])
+    result = run_batch(config, progress=False)
+    assert result.diagnostics["Hero"]["decisions"] > 0
+    assert result.diagnostics["TAG"] == {}

@@ -128,6 +128,17 @@ class AgentStats:
     invalid_actions: int = 0
     rebuys: int = 0
     rebuy_chips: int = 0
+    # duplicate mode: per-deal results (bb per hand, averaged over the deal's rotations)
+    duplicate_deals: int = 0
+    duplicate_sum_bb: float = 0.0
+    duplicate_sq_bb: float = 0.0
+    # luck-adjusted results (config.luck_adjust): per hand, and per deal in duplicate mode
+    adjusted_hands: int = 0
+    adjusted_sum_bb: float = 0.0
+    adjusted_sq_bb: float = 0.0
+    adjusted_deals: int = 0
+    adjusted_deal_sum_bb: float = 0.0
+    adjusted_deal_sq_bb: float = 0.0
     by_position: dict[str, BucketStats] = field(default_factory=dict)
     by_seat: dict[int, BucketStats] = field(default_factory=dict)
 
@@ -152,9 +163,24 @@ class AgentStats:
     def summary(self, big_blind: int) -> dict[str, float | int | str | None]:
         n = self.hands
         mean_bb = self.net / big_blind / n if n else 0.0
-        variance = max(0.0, self.net_sq_bb / n - mean_bb**2) * n / (n - 1) if n > 1 else 0.0
-        se_bb100 = 100 * math.sqrt(variance / n) if n else None
+        d = self.duplicate_deals
+        if d > 1:  # duplicate: deals are the independent units
+            deal_mean = self.duplicate_sum_bb / d
+            deal_var = max(0.0, self.duplicate_sq_bb / d - deal_mean**2) * d / (d - 1)
+            se_bb100 = 100 * math.sqrt(deal_var / d)
+        else:
+            variance = max(0.0, self.net_sq_bb / n - mean_bb**2) * n / (n - 1) if n > 1 else 0.0
+            se_bb100 = 100 * math.sqrt(variance / n) if n else None
         net_bb100 = 100 * mean_bb if n else None
+        adj_bb100 = adj_se = None
+        if self.adjusted_deals > 1:
+            m = self.adjusted_deal_sum_bb / self.adjusted_deals
+            v = max(0.0, self.adjusted_deal_sq_bb / self.adjusted_deals - m**2) * self.adjusted_deals / (self.adjusted_deals - 1)
+            adj_bb100, adj_se = 100 * m, 100 * math.sqrt(v / self.adjusted_deals)
+        elif self.adjusted_hands > 1:
+            m = self.adjusted_sum_bb / self.adjusted_hands
+            v = max(0.0, self.adjusted_sq_bb / self.adjusted_hands - m**2) * self.adjusted_hands / (self.adjusted_hands - 1)
+            adj_bb100, adj_se = 100 * m, 100 * math.sqrt(v / self.adjusted_hands)
         aggressive_total = self.postflop_aggressive + self.postflop_calls + self.postflop_folds
         return {
             "agent": self.agent_id,
@@ -168,6 +194,8 @@ class AgentStats:
             "bb100_std_error": se_bb100,
             "bb100_ci95_low": None if se_bb100 is None else net_bb100 - 1.96 * se_bb100,
             "bb100_ci95_high": None if se_bb100 is None else net_bb100 + 1.96 * se_bb100,
+            "adjusted_bb100": adj_bb100,
+            "adjusted_bb100_std_error": adj_se,
             "rake_attributed_chips": self.rake_attributed,
             "rake_attributed_bb100": 100 * self.rake_attributed / big_blind / n if n else None,
             "vpip": self._ratio(self.vpip, n),
@@ -279,6 +307,24 @@ class StatsCollector:
             s.invalid_actions += result.invalid_actions.get(seat, 0)
             s.by_position.setdefault(result.positions[seat], BucketStats()).add(net, bb, rake)
             s.by_seat.setdefault(seat, BucketStats()).add(net, bb, rake)
+
+    def record_adjusted(self, agent_id: str, bb: float) -> None:
+        s = self.agents[agent_id]
+        s.adjusted_hands += 1
+        s.adjusted_sum_bb += bb
+        s.adjusted_sq_bb += bb**2
+
+    def record_adjusted_deal(self, agent_id: str, bb_per_hand: float) -> None:
+        s = self.agents[agent_id]
+        s.adjusted_deals += 1
+        s.adjusted_deal_sum_bb += bb_per_hand
+        s.adjusted_deal_sq_bb += bb_per_hand**2
+
+    def record_duplicate_deal(self, agent_id: str, bb_per_hand: float) -> None:
+        s = self.agents[agent_id]
+        s.duplicate_deals += 1
+        s.duplicate_sum_bb += bb_per_hand
+        s.duplicate_sq_bb += bb_per_hand**2
 
     def record_rebuy(self, agent_id: str, archetype: str, chips: int) -> None:
         s = self.ensure(agent_id, archetype)

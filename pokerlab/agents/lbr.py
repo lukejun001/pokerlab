@@ -1,0 +1,251 @@
+"""Local best response (LBR): an opponent that maximally exploits a known strategy.
+
+LBR (Lisy & Bowling, "Eqilibrium Approximation Quality of Current No-Limit
+Poker Bots", 2017) is the standard way to measure how exploitable a poker
+strategy is when an exact best response is out of reach. It is given the
+target's strategy but not the target's cards, and at each decision it:
+
+1. keeps the target's range: the probability of every hole-card combo given
+   the public actions so far and the target's strategy;
+2. values every candidate action greedily, assuming that after the action
+   both players just check or call down:
+
+   * fold: 0;  check/call: ``WP * pot - to_call``;
+   * bet/raise to ``T``: ``FP * pot + (1 - FP) * (WPc * final_pot - added)``,
+     where ``FP`` is the target's fold probability against that bet (from its
+     strategy, combo by combo) and ``WPc`` our equity against the hands that
+     continue;
+
+3. takes the action of highest value.
+
+The winnings of LBR in actual play are a lower bound on the target's
+exploitability, however rough its model is: any approximation in LBR only
+makes it weaker. Its bet sizes include sizes the target never solved for
+(``extra_sizes``), which is how translation weaknesses show up.
+
+Here the target must be ``GTOStrategy`` or a subclass (``gto``, ``exploit``).
+A *shadow* copy of it, built with the same parameters and fed the same public
+history, reproduces the target's range tracking and solves (``GTOStrategy.track``).
+The target's response to each LBR bet comes from the solved spot at LBR's
+decision; for sizes outside that tree, from the neighbouring solved sizes
+mixed with the target's own pseudo-harmonic translation.
+
+Preflop, LBR plays the target's own preflop solution for its seat (``preflop:
+target``), so the measurement is of the postflop play, or calls/checks with
+every hand (``preflop: call``) as in the paper's LBR variants.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+import numpy as np
+
+from pokerlab.agents.base import Agent
+from pokerlab.agents.heuristics import all_in, check_or_call
+from pokerlab.agents.preflop import hand_class
+from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.observations import Observation, PublicHandRecord, Street
+from pokerlab.solver.ranges import card_mask, combo_index, equity_matrices
+from pokerlab.solver.street import DECISION
+from pokerlab.strategies.base import load_strategy
+from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
+
+BETS = ("bet", "raise")
+
+
+class LBRAgent(Agent):
+    archetype = "LBR"
+
+    def __init__(
+        self,
+        agent_id: str | None = None,
+        seed: int | str = 0,
+        target: str = "gto",
+        target_params: dict[str, Any] | None = None,
+        preflop: str = "target",
+        extra_sizes: tuple[float, ...] = (0.5, 1.25, 2.0),
+        equity_samples: int = 40,
+    ) -> None:
+        super().__init__(agent_id, seed, target=target, target_params=target_params, preflop=preflop,
+                         extra_sizes=extra_sizes, equity_samples=equity_samples)
+        self.shadow = load_strategy(target, seed=f"{seed}-shadow", **(target_params or {}))
+        if not isinstance(self.shadow, GTOStrategy):
+            raise TypeError(f"LBR needs a solver-based target ('gto', 'exploit'), not {target!r}")
+        if preflop not in ("target", "call"):
+            raise ValueError("preflop must be 'target' or 'call'")
+        self.preflop_mode = preflop
+        self.extra_sizes = tuple(float(x) for x in extra_sizes)
+        self.equity_samples = equity_samples
+        self.stats: Counter = Counter()
+        self.last_error: str | None = None
+        self._broken_hand: int | None = None
+        self._seat: dict[int, int] = {}  # hand id -> our seat, for attributing results
+        self._tags: dict[int, set[str]] = {}  # hand id -> what we did postflop
+
+    # --- entry points ----------------------------------------------------------
+
+    def act(self, obs: Observation) -> Action:
+        if obs.num_players != 2 or self._broken_hand == obs.hand_id:
+            return check_or_call(obs)
+        self._seat[obs.hand_id] = obs.seat
+        try:
+            target_seat = next(s for s in obs.seat_positions if s != obs.seat)
+            self.shadow.track(obs, target_seat)
+            if obs.street == Street.PREFLOP:
+                return self._preflop(obs)
+            return self._postflop(obs)
+        except Exception as exc:  # never crash a run; finish the hand passively
+            self._broken_hand = obs.hand_id
+            self.stats["broken_hands"] += 1
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return check_or_call(obs)
+
+    def observe_hand(self, record: PublicHandRecord) -> None:
+        self.shadow.observe_hand(record)
+        seat = self._seat.pop(record.hand_id, None)
+        tags = self._tags.pop(record.hand_id, set()) or {"no_postflop_decision"}
+        if seat is None or seat not in record.net:
+            return
+        net = record.net[seat]
+        for tag in tags | {"all"}:  # chips won in hands where we did this (a hand can count twice)
+            self.stats[f"net:{tag}"] += net
+            self.stats[f"hands:{tag}"] += 1
+
+    def diagnostics(self) -> dict[str, float]:
+        return {k: float(v) for k, v in self.stats.items()}
+
+    # --- preflop -----------------------------------------------------------------
+
+    def _preflop(self, obs: Observation) -> Action:
+        if self.preflop_mode == "call":
+            return check_or_call(obs)
+        sh = self.shadow
+        node = sh.preflop.tree.nodes[sh.pf_node]
+        if node.kind != DECISION or node.player != sh.pre_player[obs.seat]:
+            raise RuntimeError("preflop tree out of sync")
+        probs = sh.preflop.strategy(sh.pf_node, hand_class(obs.hole_cards))
+        r, acc, label = self.rng.random(), 0.0, node.actions[-1]
+        total = sum(max(0.0, p) for p in probs.values()) or 1.0
+        for a in node.actions:
+            acc += max(0.0, probs[a]) / total
+            if r < acc:
+                label = a
+                break
+        idx = node.actions.index(label)
+        return sh._to_action(obs, label, node.amounts[idx], preflop=True, tree_call_level=max(node.bets))
+
+    # --- postflop ------------------------------------------------------------------
+
+    def _postflop(self, obs: Observation) -> Action:
+        sh = self.shadow
+        sh._enter_street(obs.street, obs.board)
+        me = sh.post_player[obs.seat]
+        them = 1 - me
+        spot, node_id = sh.spot, sh.spot_node
+        usable = (spot is not None and sh.spot_street == obs.street
+                  and spot.tree.nodes[node_id].kind == DECISION and spot.tree.nodes[node_id].player == me)
+        if not usable:  # the same solve the target makes when it sees our action
+            state = sh._street_state(obs.history, len(obs.history), obs)
+            spot = sh._solve(obs.board, state, to_act=me)
+            node_id = 0
+            sh.spot, sh.spot_node, sh.spot_street = spot, 0, obs.street
+            self.stats["solves"] += 1
+        node = spot.tree.nodes[node_id]
+
+        weights = sh.ranges[them] * card_mask(obs.hole_cards)
+        if weights.sum() <= 0:
+            raise RuntimeError("empty target range")
+        equity, valid, cols = self._equity(combo_index(obs.hole_cards), weights, obs.board)
+
+        def win_prob(w: np.ndarray) -> float:
+            mass = float(w[cols] @ valid)
+            return float(w[cols] @ equity) / mass if mass > 0 else 0.5
+
+        target_seat = next(s for s in obs.seat_positions if s != obs.seat)
+        pot, to_call = obs.pot, obs.to_call
+        my_bet, opp_bet = obs.bets[obs.seat], obs.bets[target_seat]
+        my_stack, opp_stack = obs.stack, obs.stacks[target_seat]
+        wp = win_prob(weights)
+
+        options: list[tuple[float, str, Action]] = []
+        if to_call > 0:
+            options.append((0.0, "fold", Action.fold()))
+            call = min(to_call, my_stack)
+            pot_eff = pot - (to_call - call)  # an uncalled excess goes back
+            options.append((wp * (pot_eff + call) - call, "call", check_or_call(obs)))
+        else:
+            options.append((wp * pot, "check", check_or_call(obs)))
+
+        if obs.can(ActionType.BET) or obs.can(ActionType.RAISE):
+            for size, fold_vec, kind in self._bet_responses(spot, node_id, them, obs):
+                target = min(max(size, obs.min_raise_to), obs.max_raise_to)
+                matched = min(target, opp_bet + opp_stack)  # the most the target can put in
+                added = matched - my_bet
+                fold_p = float(weights @ fold_vec) / float(weights.sum())
+                continuing = weights * (1.0 - fold_vec)
+                wpc = win_prob(continuing) if continuing.sum() > 0 else wp
+                value = fold_p * pot + (1 - fold_p) * (wpc * (pot + added + (matched - opp_bet)) - added)
+                if target >= obs.max_raise_to:
+                    action, label = all_in(obs), "allin"
+                else:
+                    move = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+                    action = Action(move, int(round(target)))
+                    label = f"{'raise' if to_call > 0 else 'bet'}_{kind}"
+                options.append((value, label, action))
+
+        best = max(options, key=lambda o: o[0])  # first (passive) option wins ties
+        tag = f"{obs.street.name.lower()}_{best[1]}"
+        self.stats[f"decisions:{tag}"] += 1
+        self._tags.setdefault(obs.hand_id, set()).add(tag)
+        return best[2]
+
+    def _bet_responses(self, spot, node_id: int, them: int, obs: Observation):
+        """``(raise-to amount, target fold probability per combo)`` for every bet LBR considers."""
+        tree = spot.tree
+        node = tree.nodes[node_id]
+        b_p, b_o = node.bets[node.player], node.bets[1 - node.player]
+        pot_after_call = tree.pot + b_p + b_o + (b_o - b_p)
+
+        def frac(t: float) -> float:
+            return (t - b_o) / max(pot_after_call, 1e-9)
+
+        solved = []  # (fraction, amount, fold vector) for the bets in the target's tree
+        for label, amount, child in zip(node.actions, node.amounts, node.children):
+            if not (label.startswith(BETS) or label == "allin"):
+                continue
+            c = tree.nodes[child]
+            fold = np.zeros(1326)
+            if c.kind == DECISION and c.player == them and "fold" in c.actions:
+                fold = spot.full_strategy(child)[c.actions.index("fold")]
+            solved.append((frac(amount), amount, fold))
+        if not solved:
+            return []
+        solved.sort(key=lambda s: s[0])
+        out = [(amount, fold, "tree") for _, amount, fold in solved]
+        top = obs.max_raise_to or 0
+        for f in self.extra_sizes:
+            amount = b_o + f * pot_after_call
+            if amount >= top or (obs.min_raise_to and amount < obs.min_raise_to):
+                continue
+            if any(abs(amount - a) <= 0.05 * pot_after_call for a, _, _ in out):
+                continue
+            below = [s for s in solved if s[0] <= f]
+            above = [s for s in solved if s[0] >= f]
+            if not below:
+                fold = above[0][2]
+            elif not above:
+                fold = below[-1][2]
+            else:
+                lo, hi = below[-1], above[0]
+                p = pseudo_harmonic(f, lo[0], hi[0])
+                fold = p * lo[2] + (1 - p) * hi[2]
+            out.append((amount, fold, "overbet" if f > 1.0 else "offtree"))
+        return out
+
+    def _equity(self, mine: int, weights: np.ndarray, board: tuple[int, ...]):
+        """Equity of our combo against each live target combo (and the conflict-free mask)."""
+        cols = np.flatnonzero(weights > weights.max() * 1e-4)
+        e, v = equity_matrices(np.array([mine]), cols, tuple(board), self.equity_samples, 0)
+        return e[0], v[0].astype(float), cols

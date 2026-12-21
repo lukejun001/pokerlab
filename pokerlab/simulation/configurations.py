@@ -13,7 +13,8 @@ import yaml
 from pokerlab.engine.observations import GameInfo
 from pokerlab.engine.rake import RakeConfig
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
+# Presets ship inside the package (package data), so they work from any install.
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
 
 MIXED_LINEUP = [
     {"type": "Experimental", "id": "Hero"},
@@ -52,6 +53,9 @@ class SimulationConfig:
     strict: bool = False  # raise on agent errors instead of substituting check/fold
     history_window: int = 10  # previous public hand records passed to agents
     hand_log: bool = False  # write every hand to JSONL
+    duplicate: bool = False  # replay every deal once per seat rotation (independent mode only)
+    luck_adjust: bool = False  # also report results with board and own-action luck removed (analysis.luck)
+    collect_profiles: bool = False  # build per-agent PlayerProfiles (see pokerlab.history.profiles)
     output_dir: str = "results"
     lineup: list[dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(MIXED_LINEUP))
 
@@ -62,6 +66,8 @@ class SimulationConfig:
             raise ValueError(f"seat_assignment must be fixed, rotate or shuffle, not {self.seat_assignment!r}")
         if not 0 < self.small_blind <= self.big_blind:
             raise ValueError("blinds must satisfy 0 < small_blind <= big_blind")
+        if self.duplicate and self.mode != "independent":
+            raise ValueError("duplicate mode needs mode: independent")
         if self.hands < 1 or self.chunk_size < 1:
             raise ValueError("hands and chunk_size must be positive")
         self.lineup = resize_lineup(self.lineup, self.players or len(self.lineup))
@@ -136,7 +142,7 @@ def load_config(name_or_path: str | None = None, overrides: dict[str, Any] | Non
     data: dict[str, Any] = {}
     if name_or_path:
         path = resolve_config_path(name_or_path)
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         data = json.loads(text) if path.suffix == ".json" else (yaml.safe_load(text) or {})
         data.setdefault("name", path.stem)
     for key, value in (overrides or {}).items():

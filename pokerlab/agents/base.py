@@ -19,6 +19,9 @@ class Agent(ABC):
 
     ``agent_id`` names this seat's player in reports (e.g. ``TAG_2``);
     ``archetype`` groups agents of the same kind.
+
+    The controller builds a fresh agent, with a chunk-specific seed, at the
+    start of every simulation chunk, so per-run state can live in ``__init__``.
     """
 
     archetype: str = "Agent"
@@ -28,12 +31,17 @@ class Agent(ABC):
         self.params = params
         self.rng = random.Random(seed)
 
-    def reset(self, seed: int | str) -> None:
-        """Called at the start of every independent simulation chunk."""
-        self.rng.seed(seed)
-
     @abstractmethod
     def act(self, observation: Observation) -> Action: ...
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         """Public summary of a finished hand (shown cards only)."""
+
+    def diagnostics(self) -> dict[str, float]:
+        """Counters worth reporting after a run (summed over chunks by the batch runner)."""
+        return {}
+
+    def take_correction(self) -> float:
+        """Luck of this agent's own randomized choices in the last hand, in chips
+        (zero-mean; see ``analysis.luck``). Agents that cannot estimate it return 0."""
+        return 0.0
