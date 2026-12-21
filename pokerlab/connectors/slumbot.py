@@ -261,4 +261,10 @@ def summarize(outcomes: list[HandOutcome]) -> dict[str, float | int | None]:
     baselines = [o.baseline for o in outcomes if o.baseline is not None]
     if len(baselines) == n:
         out["baseline_bb100"], out["baseline_se"] = rate(baselines)
+        # Slumbot does not document baseline_winnings. Per hand it is only moderately correlated
+        # with our winnings and no less noisy, which fits "what Slumbot would have won in our
+        # seat with our cards" (a control variate) rather than a variance-reduced score of ours;
+        # under that reading the estimate is winnings minus baseline.
+        out["minus_baseline_bb100"], out["minus_baseline_se"] = rate(
+            [o.winnings - o.baseline for o in outcomes])
     return out

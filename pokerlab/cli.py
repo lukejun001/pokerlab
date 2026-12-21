@@ -297,8 +297,8 @@ def cmd_slumbot(args: argparse.Namespace) -> int:
     def progress(done, outcomes):
         if done % 10 == 0 or done == args.hands:
             s = summarize(outcomes)
-            extra = (f", baseline {s['baseline_bb100']:+.1f} (SE {s['baseline_se']:.1f})"
-                     if "baseline_bb100" in s else "")
+            extra = (f", baseline {s['baseline_bb100']:+.1f}, minus baseline {s['minus_baseline_bb100']:+.1f} "
+                     f"(SE {s['minus_baseline_se']:.1f})" if "baseline_bb100" in s else "")
             print(f"  {done:,} hands: {s['bb100']:+.1f} bb/100 (SE {s['bb100_se']:.1f}){extra}", file=sys.stderr)
         if done % 25 == 0:  # an interrupted session keeps what it played
             save(outcomes)

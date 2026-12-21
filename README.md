@@ -345,8 +345,13 @@ policy's average. Both terms have mean exactly zero, so the estimate stays
 unbiased. `bench` runs heads-up
 duplicate matches for each strategy against each opponent (`--table` adds the
 ids of a fitted table as opponents). `slumbot` plays Slumbot's public
-heads-up API (200bb, blinds 50/100, no account); it reports Slumbot's
-variance-reduced `baseline_winnings` next to the raw result.
+heads-up API (200bb, blinds 50/100, no account). It reports raw winnings,
+Slumbot's `baseline_winnings`, and winnings minus baseline. Slumbot does not
+document the baseline; per hand it correlates only about 0.5 with our
+winnings and is no less noisy, which fits "what Slumbot would have won with
+our cards" better than a variance-reduced score of ours, so winnings minus
+baseline is the comparison to use (earlier versions of this README read the
+baseline the other way).
 
 **Variants and opponents.** Any strategy name takes parameters as
 `name?key=value&...`, e.g. `gto?turn_lookahead=true` or
@@ -381,8 +386,8 @@ calling station: +173 +/- 117 bb/100 better than the GTO strategy, which
 does not adjust to a player who never folds. Exploit beats the equity
 baseline on average (+40 +/- 26); GTO's edge over it (+13 +/- 23) is not
 yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
-+7.5 +/- 158 bb/100 on Slumbot's variance-reduced score, too few hands to say
-anything. These numbers measure results against particular opponents, not
++52.8 +/- 151 bb/100 raw, too few hands to say anything (see the Slumbot
+results below for a longer run). These numbers measure results against particular opponents, not
 exploitability; the local best response below measures the latter.
 
 **Exploitability: local best response** (`results/bench_lbr.json`): LBR
