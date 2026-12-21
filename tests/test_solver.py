@@ -245,3 +245,18 @@ def test_realization_is_measured_for_every_flop_line():
     assert len(measured) >= len(leaf_paths(solution.tree)) - 2  # lines nobody plays may be skipped
     for r, weight in measured.values():
         assert 0.3 < r < 2.0 and weight > 0
+
+
+def test_per_class_realization_model_and_calibration():
+    from pokerlab.solver.preflop import CLASSES, solve_preflop
+    from pokerlab.solver.realization import consistent_class_realization, model_shares
+
+    ones = np.ones(len(CLASSES))
+    share_sb, share_bb, eq_sb, eq_bb = model_shares(ones, ones, ones, ones)
+    assert np.allclose(share_sb, eq_sb) and np.allclose(share_bb, eq_bb)  # factors of 1 = raw equity
+    result = consistent_class_realization(30, rounds=2, flops=1, preflop_iterations=150, log=lambda *_: None)
+    assert result["classes"] and len(result["class_errors"]) == 2
+    line, model = next(iter(result["classes"].items()))
+    assert len(model["sb"]) == len(model["bb"]) == len(CLASSES)
+    solution = solve_preflop(30, iterations=150, lines=result["classes"])  # the factors plug back in
+    assert np.isfinite(solution.solver.exploitability())

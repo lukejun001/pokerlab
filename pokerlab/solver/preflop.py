@@ -106,25 +106,44 @@ def payoffs(oop_realization: float = 1.0) -> MatrixPayoffs:
 
 
 class RealizedPayoffs(MatrixPayoffs):
-    """Class payoffs with a realization factor per preflop leaf (``per_node``: node id ->
-    factor; others use ``default``), e.g. measured by ``solver.realization``."""
+    """Class payoffs with a realization model per preflop leaf.
 
-    def __init__(self, default: float, per_node: dict[int, float]) -> None:
+    ``per_node`` maps a leaf's node id to either a factor ``r`` (the big blind
+    keeps ``r`` of its equity, as in ``payoffs``) or a pair of per-class
+    factors ``(sb, bb)`` (169 each): the small blind's share of the pot for
+    classes ``a`` vs ``b`` is ``e*sb[a] / (e*sb[a] + (1-e)*bb[b])`` with ``e``
+    its equity, so a class that realizes less than its equity (junk that gets
+    bet off it) has a factor below one. Leaves not listed use ``default``.
+    """
+
+    def __init__(self, default: float, per_node: dict[int, object]) -> None:
         counts = pair_counts()
-        self._counts, self._equity = counts, class_equity() * counts
+        self._counts, self._e = counts, class_equity()
+        self._equity = self._e * counts
         super().__init__(self._equity, counts, counts - default * (counts - self._equity))
         self.default = default
         self.per_node = per_node
-        self._leaves: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+        self._leaves: dict = {}
 
-    def leaf_key(self, node_id: int) -> float:
-        return self.per_node.get(node_id, self.default)
+    def leaf_key(self, node_id: int):
+        model = self.per_node.get(node_id, self.default)
+        return model if isinstance(model, float) else ("classes", node_id)
 
-    def leaf_equity(self, realization: float, p: int, reach_o: np.ndarray) -> np.ndarray:
-        if realization not in self._leaves:
-            leaf = self._counts - realization * (self._counts - self._equity)
-            self._leaves[realization] = (leaf, (self._counts - leaf).T)
-        return self._leaves[realization][p] @ reach_o
+    def leaf_matrix(self, key) -> np.ndarray:
+        """The small blind's leaf payoff matrix (pot shares times pair counts) for a key."""
+        if isinstance(key, float):
+            return self._counts - key * (self._counts - self._equity)
+        sb, bb = (np.asarray(v, float) for v in self.per_node[key[1]])
+        e = self._e
+        win = e * sb[:, None]
+        share = win / np.maximum(win + (1 - e) * bb[None, :], 1e-12)
+        return self._counts * share
+
+    def leaf_equity(self, key, p: int, reach_o: np.ndarray) -> np.ndarray:
+        if key not in self._leaves:
+            leaf = self.leaf_matrix(key)
+            self._leaves[key] = (leaf, (self._counts - leaf).T)
+        return self._leaves[key][p] @ reach_o
 
 
 def leaf_signature(tree: StreetTree, path: list[tuple[int, int]]) -> str:
@@ -161,7 +180,9 @@ def _realization_data() -> dict:
 def measured_realization(stack_bb: float) -> dict[str, float] | None:
     """Per-line realization factors measured for this stack depth (``solver.realization``), if any."""
     entry = _realization_data().get(str(round(stack_bb)))
-    return dict(entry["lines"]) if entry else None
+    if not entry:
+        return None
+    return dict(entry.get("classes") or entry["lines"])  # per-class factors when measured
 
 
 @dataclass
@@ -193,7 +214,7 @@ class PreflopSolution:
 
 def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterations: int = 2000,
                   big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION,
-                  lines: dict[str, float] | None = None) -> PreflopSolution:
+                  lines: dict[str, object] | None = None) -> PreflopSolution:
     """Solve heads-up preflop at ``stack_bb`` big blinds (chips = big blinds x ``big_blind``).
 
     ``oop_realization`` (see ``payoffs``) only affects pots that see a flop
@@ -205,8 +226,13 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
     ones = np.ones(len(CLASSES))
     if lines:
-        per_node = {node: lines[sig] for node, path in leaf_paths(tree)
-                    if (sig := leaf_signature(tree, path)) in lines}
+        per_node = {}
+        for node, path in leaf_paths(tree):
+            model = lines.get(leaf_signature(tree, path))
+            if isinstance(model, dict):  # per-class factors
+                per_node[node] = (model["sb"], model["bb"])
+            elif model is not None:
+                per_node[node] = float(model)
         pay = RealizedPayoffs(oop_realization, per_node)
     else:
         pay = payoffs(oop_realization)

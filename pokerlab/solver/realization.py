@@ -83,18 +83,115 @@ def consistent_realization(stack_bb: float, rounds: int = 3, flops: int = 16, pr
     return {"lines": lines, "measured": history, "rounds": rounds, "flops": flops}
 
 
+def measure_classes(solution: PreflopSolution, flops: int = 16, iterations: int = 80, samples: int = 30,
+                    seed: int = 0, postflop: Sizing = Sizing()) -> dict[str, dict[str, np.ndarray]]:
+    """Per line, each class's flop-solved realization (pot share / equity share; ``sb``/``bb``) and weight."""
+    from pokerlab.solver.ranges import combo_classes
+
+    class_of = np.array([CLASSES.index(c) for c in combo_classes()])
+    tree = solution.tree
+    out = {}
+    for node_id, path in leaf_paths(tree):
+        leaf = tree.nodes[node_id]
+        r_sb = expand_classes(dict(zip(CLASSES, solution.range_after(path, 0))))
+        r_bb = expand_classes(dict(zip(CLASSES, solution.range_after(path, 1))))
+        if r_sb.sum() * r_bb.sum() / 1326 ** 2 < 1e-6:
+            continue
+        pot = leaf.bets[0] + leaf.bets[1]
+        behind = (solution.stack - leaf.bets[1], solution.stack - leaf.bets[0])
+        rng = random.Random(f"realization-classes-{seed}-{leaf_signature(tree, path)}")
+        ev = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
+        eq = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
+        mass = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
+        for _ in range(flops):
+            board = tuple(rng.sample(range(52), 3))
+            spot = solve_spot(board, (r_bb, r_sb), pot, (0.0, 0.0), behind, 0, postflop, solution.big_blind,
+                              iterations=iterations, samples=samples, min_weight=1e-3)
+            sv = spot.solver
+            for p in (0, 1):  # postflop: 0 = big blind, 1 = small blind
+                reach_o = sv.ranges[1 - p]
+                own = sv.ranges[p]
+                classes = class_of[spot.combos[p]]
+                np.add.at(ev[p], classes, own * sv._values(0, p, reach_o, False) / pot)
+                np.add.at(eq[p], classes, own * sv.payoffs.equity(p, reach_o))
+                np.add.at(mass[p], classes, own * sv.payoffs.mass(p, reach_o))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            # Realization ratio: pot share over equity share on the same boards (board luck cancels).
+            out[leaf_signature(tree, path)] = {
+                "sb": np.where(eq[1] > 0, ev[1] / eq[1], np.nan), "sb_weight": mass[1],
+                "bb": np.where(eq[0] > 0, ev[0] / eq[0], np.nan), "bb_weight": mass[0],
+            }
+    return out
+
+
+def model_shares(sb: np.ndarray, bb: np.ndarray, reach_sb: np.ndarray, reach_bb: np.ndarray):
+    """Each class's pot share and raw equity share under the per-class leaf model, against
+    the other player's range: ``(share_sb, share_bb, equity_sb, equity_bb)``."""
+    from pokerlab.solver.preflop import class_equity, pair_counts
+
+    e, counts = class_equity(), pair_counts()
+    win = e * sb[:, None]
+    share = win / np.maximum(win + (1 - e) * bb[None, :], 1e-12)
+    w_sb = counts * reach_bb[None, :]
+    w_bb = counts * reach_sb[:, None]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return ((w_sb * share).sum(1) / w_sb.sum(1), (w_bb * (1 - share)).sum(0) / w_bb.sum(0),
+                (w_sb * e).sum(1) / w_sb.sum(1), (w_bb * (1 - e)).sum(0) / w_bb.sum(0))
+
+
+def consistent_class_realization(stack_bb: float, rounds: int = 4, flops: int = 16, preflop_iterations: int = 1500,
+                                 step: float = 0.6, min_weight: float = 0.02, clip: tuple[float, float] = (0.2, 3.0),
+                                 log=print) -> dict:
+    """Calibrate per-class factors so every class's leaf share matches its flop-solved share.
+
+    Factors start at 1 (small blind) and 0.9 (big blind) and move multiplicatively,
+    ``factor *= (measured / model) ** step``; classes a line barely contains keep
+    their factor (they are measured once they start playing the line).
+    """
+    models: dict[str, dict[str, list[float]]] = {}
+    history = []
+    for k in range(rounds):
+        started = time.time()
+        solution = solve_preflop(stack_bb, iterations=preflop_iterations, lines=models or None)
+        measured = measure_classes(solution, flops=flops, seed=k)
+        errors = []
+        for line, m in measured.items():
+            path = next(p for _, p in leaf_paths(solution.tree) if leaf_signature(solution.tree, p) == line)
+            reach_sb, reach_bb = solution.range_after(path, 0), solution.range_after(path, 1)
+            model = models.get(line, {"sb": [1.0] * len(CLASSES), "bb": [0.9] * len(CLASSES)})
+            sb, bb = np.array(model["sb"]), np.array(model["bb"])
+            f_sb, f_bb, e_sb, e_bb = model_shares(sb, bb, reach_sb, reach_bb)
+            # target share = measured realization x the class's preflop equity share
+            for name, factors, want, have, weight in (("sb", sb, m["sb"] * e_sb, f_sb, m["sb_weight"]),
+                                                      ("bb", bb, m["bb"] * e_bb, f_bb, m["bb_weight"])):
+                ok = (weight > min_weight * weight.max()) & np.isfinite(want) & np.isfinite(have) & (have > 0)
+                ratio = np.clip(want[ok], 0.01, None) / have[ok]
+                factors[ok] = np.clip(factors[ok] * ratio ** step, *clip)
+                errors.append(float(np.average(np.abs(want[ok] - have[ok]), weights=weight[ok])) if ok.any() else 0.0)
+            models[line] = {"sb": np.round(sb, 4).tolist(), "bb": np.round(bb, 4).tolist()}
+        history.append(round(float(np.mean(errors)), 4))
+        log(f"  {stack_bb:g}bb class round {k + 1}: mean |measured - model| share {history[-1]:.4f}"
+            f"  ({time.time() - started:.0f}s)")
+    return {"classes": models, "class_errors": history}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="measure per-line preflop realization with flop solves")
     parser.add_argument("--stacks", type=float, nargs="+", default=[100.0])
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--flops", type=int, default=16)
+    parser.add_argument("--class-rounds", type=int, default=4)
+    parser.add_argument("--classes-only", action="store_true", help="keep the per-line factors, redo the classes")
     args = parser.parse_args()
     data = json.loads(REALIZATION_PATH.read_text(encoding="utf-8")) if REALIZATION_PATH.exists() else {}
     stacks = data.setdefault("stacks", {})
     data["method"] = ("big blind's flop-solved pot share / equity share per preflop line, "
                       "iterated to a fixed point (pokerlab.solver.realization)")
     for stack in args.stacks:
-        stacks[str(round(stack))] = consistent_realization(stack, args.rounds, args.flops)
+        entry = stacks.setdefault(str(round(stack)), {})
+        if not args.classes_only:
+            entry.update(consistent_realization(stack, args.rounds, args.flops))
+        entry.update(consistent_class_realization(stack, args.class_rounds, args.flops))
         REALIZATION_PATH.parent.mkdir(parents=True, exist_ok=True)
         REALIZATION_PATH.write_text(json.dumps(data, indent=1), encoding="utf-8")
         print(f"wrote {REALIZATION_PATH} ({stack:g}bb)")
