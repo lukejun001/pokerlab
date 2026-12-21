@@ -234,7 +234,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
                    "raw_bb100": hero["net_bb100"], "raw_ci95": 1.96 * hero["bb100_std_error"],
                    "bb100": hero["adjusted_bb100"] if adjusted else hero["net_bb100"],
                    "ci95": 1.96 * (hero["adjusted_bb100_std_error"] if adjusted else hero["bb100_std_error"]),
-                   "luck_adjusted": adjusted, "seconds": result.elapsed}
+                   "luck_adjusted": adjusted, "seconds": result.elapsed,
+                   "diagnostics": result.diagnostics}
             rows.append(row)
             if out:  # save after every match so an interrupted run can resume
                 out.parent.mkdir(parents=True, exist_ok=True)

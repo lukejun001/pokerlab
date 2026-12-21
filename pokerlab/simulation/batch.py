@@ -10,7 +10,7 @@ import multiprocessing as mp
 import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pokerlab.analysis.statistics import StatsCollector
@@ -32,6 +32,7 @@ class BatchResult:
     chunks: int
     chunk_lineups: list[dict[int, str]]
     profiles: ProfileSet | None = None  # when config.collect_profiles
+    diagnostics: dict[str, dict[str, float]] = field(default_factory=dict)  # agent id -> summed counters
 
     @property
     def hands(self) -> int:
@@ -58,6 +59,7 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
     stats = StatsCollector(big_blind=config.big_blind)
     lineups: list[dict[int, str]] = []
     profiles = ProfileSet() if config.collect_profiles else None
+    diagnostics: dict[str, dict[str, float]] = {}
     started = time.perf_counter()
     done_hands = 0
     last_report = 0.0
@@ -67,6 +69,10 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         stats.merge(result.stats)
         if profiles is not None and result.profiles is not None:
             profiles.merge(result.profiles)
+        for agent_id, counters in result.diagnostics.items():
+            totals = diagnostics.setdefault(agent_id, {})
+            for key, value in counters.items():
+                totals[key] = totals.get(key, 0.0) + value
         lineups.append(result.seat_agents)
         done_hands += result.hands
         now = time.perf_counter()
@@ -104,4 +110,5 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         chunks=len(plan),
         chunk_lineups=lineups,
         profiles=profiles,
+        diagnostics=diagnostics,
     )

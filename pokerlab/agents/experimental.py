@@ -31,3 +31,7 @@ class ExperimentalAgent(Agent):
 
     def take_correction(self) -> float:
         return self.strategy.take_correction()
+
+    def diagnostics(self) -> dict[str, float]:
+        stats = getattr(self.strategy, "stats", None)
+        return {k: float(v) for k, v in stats.items()} if stats else {}

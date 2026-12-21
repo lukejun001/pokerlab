@@ -73,4 +73,5 @@ def test_lbr_plays_against_exploit_and_with_preflop_calls():
         play(hero, lbr, 3)
         assert lbr.stats["broken_hands"] == 0, lbr.last_error
         assert hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error
-        assert sum(v for k, v in lbr.stats.items() if k != "solves") > 0
+        assert any(k.startswith("decisions:") for k in lbr.stats)
+        assert lbr.stats["hands:all"] == 6

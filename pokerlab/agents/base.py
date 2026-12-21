@@ -37,6 +37,10 @@ class Agent(ABC):
     def observe_hand(self, record: PublicHandRecord) -> None:
         """Public summary of a finished hand (shown cards only)."""
 
+    def diagnostics(self) -> dict[str, float]:
+        """Counters worth reporting after a run (summed over chunks by the batch runner)."""
+        return {}
+
     def take_correction(self) -> float:
         """Luck of this agent's own randomized choices in the last hand, in chips
         (zero-mean; see ``analysis.luck``). Agents that cannot estimate it return 0."""

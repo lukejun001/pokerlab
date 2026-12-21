@@ -204,3 +204,16 @@ def test_duplicate_mode_is_deterministic_across_workers():
 def test_duplicate_requires_independent_mode():
     with pytest.raises(ValueError):
         small(duplicate=True, mode="continuous")
+
+
+def test_batch_collects_agent_diagnostics():
+    from pokerlab.simulation.configurations import SimulationConfig
+
+    config = SimulationConfig(name="diag", hands=2, players=2, workers=1, duplicate=True,
+                              rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero",
+                                       "params": {"strategy": "gto?postflop_iterations=20&flop_samples=6"}},
+                                      {"type": "TAG", "id": "TAG"}])
+    result = run_batch(config, progress=False)
+    assert result.diagnostics["Hero"]["decisions"] > 0
+    assert result.diagnostics["TAG"] == {}

@@ -81,12 +81,15 @@ class LBRAgent(Agent):
         self.stats: Counter = Counter()
         self.last_error: str | None = None
         self._broken_hand: int | None = None
+        self._seat: dict[int, int] = {}  # hand id -> our seat, for attributing results
+        self._tags: dict[int, set[str]] = {}  # hand id -> what we did postflop
 
     # --- entry points ----------------------------------------------------------
 
     def act(self, obs: Observation) -> Action:
         if obs.num_players != 2 or self._broken_hand == obs.hand_id:
             return check_or_call(obs)
+        self._seat[obs.hand_id] = obs.seat
         try:
             target_seat = next(s for s in obs.seat_positions if s != obs.seat)
             self.shadow.track(obs, target_seat)
@@ -101,6 +104,17 @@ class LBRAgent(Agent):
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         self.shadow.observe_hand(record)
+        seat = self._seat.pop(record.hand_id, None)
+        tags = self._tags.pop(record.hand_id, set()) or {"no_postflop_decision"}
+        if seat is None or seat not in record.net:
+            return
+        net = record.net[seat]
+        for tag in tags | {"all"}:  # chips won in hands where we did this (a hand can count twice)
+            self.stats[f"net:{tag}"] += net
+            self.stats[f"hands:{tag}"] += 1
+
+    def diagnostics(self) -> dict[str, float]:
+        return {k: float(v) for k, v in self.stats.items()}
 
     # --- preflop -----------------------------------------------------------------
 
@@ -165,7 +179,7 @@ class LBRAgent(Agent):
             options.append((wp * pot, "check", check_or_call(obs)))
 
         if obs.can(ActionType.BET) or obs.can(ActionType.RAISE):
-            for size, fold_vec in self._bet_responses(spot, node_id, them, obs):
+            for size, fold_vec, kind in self._bet_responses(spot, node_id, them, obs):
                 target = min(max(size, obs.min_raise_to), obs.max_raise_to)
                 matched = min(target, opp_bet + opp_stack)  # the most the target can put in
                 added = matched - my_bet
@@ -176,12 +190,15 @@ class LBRAgent(Agent):
                 if target >= obs.max_raise_to:
                     action, label = all_in(obs), "allin"
                 else:
-                    kind = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
-                    action, label = Action(kind, int(round(target))), f"to{int(round(target))}"
+                    move = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+                    action = Action(move, int(round(target)))
+                    label = f"{'raise' if to_call > 0 else 'bet'}_{kind}"
                 options.append((value, label, action))
 
         best = max(options, key=lambda o: o[0])  # first (passive) option wins ties
-        self.stats[f"{obs.street.name.lower()}_{best[1] if best[1] in ('fold', 'call', 'check', 'allin') else 'bet'}"] += 1
+        tag = f"{obs.street.name.lower()}_{best[1]}"
+        self.stats[f"decisions:{tag}"] += 1
+        self._tags.setdefault(obs.hand_id, set()).add(tag)
         return best[2]
 
     def _bet_responses(self, spot, node_id: int, them: int, obs: Observation):
@@ -206,13 +223,13 @@ class LBRAgent(Agent):
         if not solved:
             return []
         solved.sort(key=lambda s: s[0])
-        out = [(amount, fold) for _, amount, fold in solved]
+        out = [(amount, fold, "tree") for _, amount, fold in solved]
         top = obs.max_raise_to or 0
         for f in self.extra_sizes:
             amount = b_o + f * pot_after_call
             if amount >= top or (obs.min_raise_to and amount < obs.min_raise_to):
                 continue
-            if any(abs(amount - a) <= 0.05 * pot_after_call for a, _ in out):
+            if any(abs(amount - a) <= 0.05 * pot_after_call for a, _, _ in out):
                 continue
             below = [s for s in solved if s[0] <= f]
             above = [s for s in solved if s[0] >= f]
@@ -224,7 +241,7 @@ class LBRAgent(Agent):
                 lo, hi = below[-1], above[0]
                 p = pseudo_harmonic(f, lo[0], hi[0])
                 fold = p * lo[2] + (1 - p) * hi[2]
-            out.append((amount, fold))
+            out.append((amount, fold, "overbet" if f > 1.0 else "offtree"))
         return out
 
     def _equity(self, mine: int, weights: np.ndarray, board: tuple[int, ...]):

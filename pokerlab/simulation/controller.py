@@ -46,6 +46,7 @@ class ChunkResult:
     elapsed: float = 0.0
     seat_agents: dict[int, str] = field(default_factory=dict)
     profiles: ProfileSet | None = None
+    diagnostics: dict[str, dict[str, float]] = field(default_factory=dict)  # agent id -> counters
 
 
 class PublicStatsTracker:
@@ -112,9 +113,10 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     bb = config.big_blind
     stats = StatsCollector(big_blind=bb)
     profiles = ProfileSet() if config.collect_profiles else None
+    diagnostics: dict[str, dict[str, float]] = {}
     if not config.duplicate:
         names = _play_lineup(config, chunk_index, hand_start, hand_count, seat_lineup(config, chunk_index),
-                             stats, profiles, log_dir, f"{chunk_index:05d}", None)
+                             stats, profiles, log_dir, f"{chunk_index:05d}", None, diagnostics)
     else:
         # Every agent plays every seat of every deal; a deal's per-agent result,
         # averaged over its rotations, is the unit for the standard error.
@@ -124,7 +126,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
         for rotation in range(n):
             played = _play_lineup(config, chunk_index, hand_start, hand_count,
                                   seat_lineup(config, chunk_index, rotation), stats, profiles, log_dir,
-                                  f"{chunk_index:05d}_r{rotation}", deal_nets)
+                                  f"{chunk_index:05d}_r{rotation}", deal_nets, diagnostics)
             names = names or played
         for nets in deal_nets.values():
             for agent_id, results in nets.items():
@@ -139,12 +141,14 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
         elapsed=time.perf_counter() - started,
         seat_agents=names,
         profiles=profiles,
+        diagnostics=diagnostics,
     )
 
 
 def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, hand_count: int,
                  lineup: list[dict], stats: StatsCollector, profiles: ProfileSet | None,
-                 log_dir: str | None, tag: str, deal_nets: dict | None) -> dict[int, str]:
+                 log_dir: str | None, tag: str, deal_nets: dict | None,
+                 diagnostics: dict[str, dict[str, float]] | None = None) -> dict[int, str]:
     """Play hands ``hand_start..`` with one seating; returns seat -> agent id."""
     game = config.game_info()
     rake_function = make_rake_function(config.rake_config())
@@ -264,4 +268,9 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
     finally:
         if log_file:
             log_file.close()
+    if diagnostics is not None:
+        for agent in agents.values():
+            totals = diagnostics.setdefault(agent.agent_id, {})
+            for key, value in agent.diagnostics().items():
+                totals[key] = totals.get(key, 0.0) + value
     return names
