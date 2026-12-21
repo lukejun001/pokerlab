@@ -54,6 +54,7 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
     workers = max(1, min(workers, len(plan)))
     jobs = [(config, i, start, count, str(log_dir) if log_dir else None) for i, start, count in plan]
 
+    total_hands = config.hands * (config.players if config.duplicate else 1)
     stats = StatsCollector(big_blind=config.big_blind)
     lineups: list[dict[int, str]] = []
     profiles = ProfileSet() if config.collect_profiles else None
@@ -69,12 +70,12 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         lineups.append(result.seat_agents)
         done_hands += result.hands
         now = time.perf_counter()
-        if progress and (now - last_report > 2 or done_hands >= config.hands):
+        if progress and (now - last_report > 2 or done_hands >= total_hands):
             last_report = now
             rate = done_hands / max(now - started, 1e-9)
-            eta = (config.hands - done_hands) / rate if rate else 0
+            eta = (total_hands - done_hands) / rate if rate else 0
             print(
-                f"\r  {done_hands:,}/{config.hands:,} hands  {rate:,.0f} hands/s  ETA {eta:,.0f}s   ",
+                f"\r  {done_hands:,}/{total_hands:,} hands  {rate:,.0f} hands/s  ETA {eta:,.0f}s   ",
                 end="", file=sys.stderr, flush=True,
             )
 

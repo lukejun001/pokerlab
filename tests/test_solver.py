@@ -1,0 +1,173 @@
+import pytest
+
+from pokerlab.solver.best_response import best_response_value, expected_value, exploitability
+from pokerlab.solver.cfr import CFRSolver
+from pokerlab.solver.games import KuhnPoker, LeducPoker
+from pokerlab.solver.tree import CHANCE, TERMINAL, GameTree
+
+KUHN_VALUE = -1 / 18
+LEDUC_VALUE = -0.0856  # published equilibrium value for the first player
+
+
+@pytest.fixture(scope="module")
+def kuhn():
+    return GameTree.build(KuhnPoker())
+
+
+@pytest.fixture(scope="module")
+def leduc():
+    return GameTree.build(LeducPoker())
+
+
+def kuhn_equilibrium(alpha: float) -> dict:
+    """The known one-parameter family of Kuhn equilibria; actions are (pass, bet)."""
+    return {
+        (0, ("J", "")): (1 - alpha, alpha), (0, ("Q", "")): (1, 0), (0, ("K", "")): (1 - 3 * alpha, 3 * alpha),
+        (0, ("J", "pb")): (1, 0), (0, ("Q", "pb")): (2 / 3 - alpha, alpha + 1 / 3), (0, ("K", "pb")): (0, 1),
+        (1, ("J", "p")): (2 / 3, 1 / 3), (1, ("Q", "p")): (1, 0), (1, ("K", "p")): (0, 1),
+        (1, ("J", "b")): (1, 0), (1, ("Q", "b")): (2 / 3, 1 / 3), (1, ("K", "b")): (0, 1),
+    }
+
+
+def test_kuhn_tree_shape(kuhn):
+    assert len(kuhn.infosets) == 12
+    assert kuhn.kind[kuhn.root] == CHANCE
+    assert sum(1 for k in kuhn.kind if k == TERMINAL) == 30  # 6 deals x 5 betting sequences
+
+
+@pytest.mark.parametrize("alpha", [0.0, 0.2, 1 / 3])
+def test_best_response_is_exact_on_known_equilibria(kuhn, alpha):
+    sigma = kuhn_equilibrium(alpha)
+    assert exploitability(kuhn, sigma) == pytest.approx(0, abs=1e-12)
+    assert expected_value(kuhn, sigma) == pytest.approx(KUHN_VALUE)
+    assert best_response_value(kuhn, sigma, 0) == pytest.approx(KUHN_VALUE)
+
+
+def test_best_response_punishes_a_bad_strategy(kuhn):
+    sigma = kuhn_equilibrium(0.0)
+    sigma[(1, ("J", "p"))] = (0.0, 1.0)  # always bluff the jack
+    assert exploitability(kuhn, sigma) > 0.01
+
+
+@pytest.mark.parametrize("variant, iterations, bound", [("cfr+", 1000, 3e-4), ("cfr", 1000, 2e-3)])
+def test_cfr_solves_kuhn(kuhn, variant, iterations, bound):
+    solver = CFRSolver(kuhn, variant)
+    solver.iterate(iterations)
+    sigma = solver.average_strategy()
+    assert exploitability(kuhn, sigma) < bound
+    assert expected_value(kuhn, sigma) == pytest.approx(KUHN_VALUE, abs=2e-3)
+
+
+def test_cfr_plus_solves_leduc(leduc):
+    solver = CFRSolver(leduc, "cfr+")
+    solver.iterate(50)
+    early = exploitability(leduc, solver.average_strategy())
+    solver.iterate(150)
+    sigma = solver.average_strategy()
+    late = exploitability(leduc, sigma)
+    assert late < early
+    assert late < 0.015  # chips per hand, against antes of 1
+    assert expected_value(leduc, sigma) == pytest.approx(LEDUC_VALUE, abs=0.003)
+
+
+def test_inconsistent_infosets_are_rejected():
+    class Broken(KuhnPoker):
+        def actions(self, state):
+            return ("p", "b") if state[0][0] != 2 else ("b", "p")  # same infoset key, different order
+
+        def infoset(self, state):
+            return state[1]
+
+    with pytest.raises(ValueError):
+        GameTree.build(Broken())
+
+
+# --- hold'em street solver -------------------------------------------------------
+
+import numpy as np
+
+from pokerlab.engine.cards import parse_cards
+from pokerlab.solver.postflop import ComboPayoffs, solve_spot
+from pokerlab.solver.preflop import CLASSES, PUSH_FOLD_SIZING, solve_preflop
+from pokerlab.solver.ranges import NUM_COMBOS, card_mask, equity_matrices
+from pokerlab.solver.street import LEAF, MatrixPayoffs, Sizing, StreetSolver, build_street
+
+COMBO_COUNTS = np.array([6 if len(c) == 2 else 4 if c[2] == "s" else 12 for c in CLASSES])
+
+
+def test_street_tree_closing_rules():
+    tree = build_street(100, (0, 0), (1000, 1000), 0, Sizing(bets=(0.5,), raises=(), max_raises=1, all_in=False), 10)
+    check_check = tree.child(tree.child(0, "check"), "check")
+    assert tree.nodes[check_check].kind == LEAF
+    bet_call = tree.child(tree.child(0, "bet:50"), "call")
+    assert tree.nodes[bet_call].kind == LEAF and tree.nodes[bet_call].bets == (50, 50)
+    preflop = build_street(0, (50, 100), (9950, 9900), 0, Sizing(preflop=True), 100)
+    limp = preflop.child(0, "call")
+    assert preflop.nodes[limp].kind != LEAF  # the big blind still has the option
+    assert preflop.nodes[preflop.child(limp, "check")].kind == LEAF
+
+
+def test_river_solver_matches_the_textbook_bluffing_spot():
+    # Out of position holds only bluff-catchers and has checked; in position holds
+    # half nuts, half air and may bet the pot. Theory: bet all nuts, bluff half the
+    # air (one bluff per two value bets) and call half the time.
+    tree = build_street(10, (0, 0), (100, 100), 1, Sizing(bets=(1.0,), raises=(), max_raises=1, all_in=False), 1,
+                        acted=(True, False))
+    solver = StreetSolver(tree, (np.array([1.0]), np.array([0.5, 0.5])),
+                          MatrixPayoffs(np.array([[0.0, 1.0]]), np.ones((1, 2))))
+    solver.iterate(2000)
+    bet = tree.nodes[0].actions.index("bet:10")
+    nuts, air = solver.average_strategy(0)[bet]
+    call = solver.average_strategy(tree.child(0, "bet:10"))[1][0]
+    assert nuts == pytest.approx(1.0, abs=0.01)
+    assert air == pytest.approx(0.5, abs=0.01)
+    assert call == pytest.approx(0.5, abs=0.01)
+    assert solver.exploitability() < 0.01
+
+
+def test_combo_payoffs_match_explicit_matrices():
+    board = parse_cards("Ks8d2h5cJh")
+    idx = np.flatnonzero(card_mask(board))
+    rows, cols = idx[::2], idx[1::3]
+    rng = np.random.default_rng(1)
+    reference = MatrixPayoffs(*equity_matrices(rows, cols, board))
+    fast = ComboPayoffs(rows, cols, board)
+    for p, n in ((0, len(cols)), (1, len(rows))):
+        reach = rng.random(n)
+        assert np.allclose(fast.mass(p, reach), reference.mass(p, reach))
+        assert np.allclose(fast.equity(p, reach), reference.equity(p, reach))
+
+
+def test_river_spot_converges():
+    board = parse_cards("Ks8d2h5cJh")
+    rng = np.random.default_rng(2)
+    ranges = (rng.random(NUM_COMBOS) * (rng.random(NUM_COMBOS) < 0.3),
+              rng.random(NUM_COMBOS) * (rng.random(NUM_COMBOS) < 0.3))
+    solution = solve_spot(board, ranges, 100, (0, 0), (1000, 1000), 0, Sizing(), 10, iterations=20)
+    early = solution.solver.exploitability_pct()
+    solution.solver.iterate(130)
+    late = solution.solver.exploitability_pct()
+    assert late < early and late < 1.5  # percent of the pot
+    probs = solution.strategy(0, int(solution.combos[0][0]))
+    assert sum(probs.values()) == pytest.approx(1.0)
+
+
+def test_push_fold_matches_known_equilibrium():
+    # Heads-up push/fold at 10 big blinds: the small blind shoves about 58% and the
+    # big blind calls about 37% (published Nash charts).
+    solution = solve_preflop(10, PUSH_FOLD_SIZING, iterations=3000)
+    solver = solution.solver
+    root = solution.tree.nodes[0]
+    shove = solver.average_strategy(0)[root.actions.index("allin")]
+    call = solver.average_strategy(solution.tree.child(0, "allin"))[1]
+    assert 100 * (shove * COMBO_COUNTS).sum() / 1326 == pytest.approx(58, abs=2.5)
+    assert 100 * (call * COMBO_COUNTS).sum() / 1326 == pytest.approx(37, abs=2.5)
+    assert solution.strategy(0, "AA")["allin"] > 0.99 and solution.strategy(0, "72o")["fold"] > 0.99
+    assert solver.exploitability() / solution.big_blind < 0.001  # < 1 milli-big-blind per hand
+
+
+def test_deep_preflop_solves_within_its_model():
+    solution = solve_preflop(100, iterations=1000)
+    assert solution.solver.exploitability() / solution.big_blind < 0.002
+    reach = solution.range_after([(0, solution.tree.nodes[0].actions.index("raise:250"))], 0)
+    assert reach.shape == (169,) and 0 < reach.mean() < 1

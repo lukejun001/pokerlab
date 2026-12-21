@@ -36,3 +36,8 @@ class Agent(ABC):
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         """Public summary of a finished hand (shown cards only)."""
+
+    def take_correction(self) -> float:
+        """Luck of this agent's own randomized choices in the last hand, in chips
+        (zero-mean; see ``analysis.luck``). Agents that cannot estimate it return 0."""
+        return 0.0

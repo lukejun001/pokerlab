@@ -45,6 +45,8 @@ def _overrides(args: argparse.Namespace) -> dict:
         "rake": rake or None,
         "hand_log": True if args.hand_log else None,
         "strict": True if args.strict else None,
+        "duplicate": True if args.duplicate else None,
+        "luck_adjust": True if args.luck_adjust else None,
     }
     if args.strategy:
         overrides["_strategy"] = args.strategy
@@ -77,6 +79,10 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-export", action="store_true", help="skip writing CSV/JSON results")
     p.add_argument("--hand-log", action="store_true", help="write every hand to JSONL (large)")
     p.add_argument("--strict", action="store_true", help="fail on any agent or engine error")
+    p.add_argument("--duplicate", action="store_true",
+                   help="play every deal once per seat rotation (much smaller error bars)")
+    p.add_argument("--luck-adjust", action="store_true",
+                   help="also report results with board-card and own-sampling luck removed (no rake)")
     p.add_argument("--quiet", action="store_true", help="no progress output")
 
 
@@ -186,6 +192,90 @@ def cmd_fit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    import json
+
+    from pokerlab.simulation.configurations import SimulationConfig
+
+    strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
+    villains = [v.strip() for v in args.villains.split(",") if v.strip()]
+    extra = {}
+    if args.table:  # villains may also be ids from a fitted table config
+        for entry in load_config(args.table).lineup:
+            extra[entry["id"] if "id" in entry else entry["type"]] = entry
+    out = Path(args.out) if args.out else None
+    rows = json.loads(out.read_text(encoding="utf-8")) if out and out.exists() else []  # resume
+    done = {(r["strategy"], r["villain"]) for r in rows}
+    print(f"Heads-up duplicate benchmark: {args.deals:,} deals ({2 * args.deals:,} hands) per match, "
+          f"{args.stack_bb:g}bb, no rake", file=sys.stderr)
+    for strategy in strategies:
+        for villain in villains:
+            if (strategy, villain) in done:
+                print(f"  {strategy:>10} vs {villain:<16} (already in {out}, skipped)", file=sys.stderr)
+                continue
+            opponent = dict(extra.get(villain, {"type": villain}))
+            opponent["id"] = villain
+            config = SimulationConfig(
+                name=f"bench_{strategy}_vs_{villain}", hands=args.deals, seed=args.seed, players=2,
+                starting_stack_bb=args.stack_bb, rake={"percentage": 0.0, "cap": None}, duplicate=True,
+                luck_adjust=not args.raw,
+                chunk_size=args.chunk_size, workers=args.workers, chunk_timeout_s=args.chunk_timeout,
+                lineup=[{"type": "Experimental", "id": "Hero", "params": {"strategy": strategy}}, opponent],
+            )
+            result = run_batch(config, progress=False)
+            hero = result.stats.agents["Hero"].summary(config.big_blind)
+            adjusted = hero["adjusted_bb100"] is not None
+            row = {"strategy": strategy, "villain": villain, "hands": hero["hands"],
+                   "raw_bb100": hero["net_bb100"], "raw_ci95": 1.96 * hero["bb100_std_error"],
+                   "bb100": hero["adjusted_bb100"] if adjusted else hero["net_bb100"],
+                   "ci95": 1.96 * (hero["adjusted_bb100_std_error"] if adjusted else hero["bb100_std_error"]),
+                   "luck_adjusted": adjusted, "seconds": result.elapsed}
+            rows.append(row)
+            if out:  # save after every match so an interrupted run can resume
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+            print(f"  {strategy:>10} vs {villain:<16} {row['bb100']:+8.1f} +/- {row['ci95']:5.1f} bb/100"
+                  f"{' (raw %+.1f +/- %.1f)' % (row['raw_bb100'], row['raw_ci95']) if adjusted else ''}"
+                  f"  ({result.elapsed:.0f}s)", file=sys.stderr)
+    header = f"{'strategy':<12}" + "".join(f"{v[:14]:>16}" for v in villains)
+    print(header)
+    print("-" * len(header))
+    for strategy in strategies:
+        cells = [next(r for r in rows if r["strategy"] == strategy and r["villain"] == v) for v in villains]
+        print(f"{strategy:<12}" + "".join(f"{c['bb100']:>+8.1f} +/-{c['ci95']:>4.0f}" for c in cells))
+    print("bb/100 for Hero with 95% intervals (per-deal duplicate errors"
+          + ("; luck-adjusted)." if not args.raw else ")."))
+    if out:
+        print(f"Results written to {out}")
+    return 0
+
+
+def cmd_slumbot(args: argparse.Namespace) -> int:
+    import json
+
+    from pokerlab.agents import create_agent
+    from pokerlab.connectors.slumbot import SlumbotSession, summarize
+
+    agent = create_agent("Experimental", "Hero", args.seed, {"strategy": args.strategy})
+    print(f"Playing {args.hands:,} hands against Slumbot (slumbot.com) with strategy {args.strategy!r}",
+          file=sys.stderr)
+
+    def progress(done, outcomes):
+        if done % 10 == 0 or done == args.hands:
+            s = summarize(outcomes)
+            print(f"  {done:,} hands: {s['bb100']:+.1f} bb/100 (SE {s['bb100_se']:.1f})", file=sys.stderr)
+
+    outcomes = SlumbotSession(agent, pause=args.pause).play(args.hands, progress)
+    summary = summarize(outcomes)
+    print(json.dumps(summary, indent=2))
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"summary": summary, "hands": [o.__dict__ for o in outcomes]}, indent=1),
+                       encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pokerlab", description="Offline No-Limit Hold'em AI simulation lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -223,6 +313,29 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("--name", default="fitted_table", help="experiment name in the config")
     fit.add_argument("--out", help="table config YAML (default results/<name>_<timestamp>.yaml)")
     fit.set_defaults(func=cmd_fit)
+
+    bench = sub.add_parser("bench", help="heads-up duplicate matches: strategies x opponents")
+    bench.add_argument("--strategies", default="equity,gto,exploit")
+    bench.add_argument("--villains", default="TAG,LAG,CallingStation,Maniac,Nit,Balanced")
+    bench.add_argument("--table", help="config whose lineup ids can be used as villains (e.g. a fitted table)")
+    bench.add_argument("--deals", type=int, default=400, help="deals per match (each is played twice)")
+    bench.add_argument("--stack-bb", type=float, default=100)
+    bench.add_argument("--chunk-size", type=int, default=25)
+    bench.add_argument("--workers", type=int, default=0)
+    bench.add_argument("--seed", type=int, default=2027)
+    bench.add_argument("--raw", action="store_true", help="report raw results only (no luck adjustment)")
+    bench.add_argument("--chunk-timeout", type=float, default=4 * 3600,
+                       help="seconds a chunk may run before the run is declared stalled")
+    bench.add_argument("--out", help="results JSON; saved after every match, and an existing file is resumed")
+    bench.set_defaults(func=cmd_bench)
+
+    slum = sub.add_parser("slumbot", help="benchmark a strategy against Slumbot's public heads-up API")
+    slum.add_argument("--hands", type=int, default=100)
+    slum.add_argument("--strategy", default="gto", help="equity | gto | exploit | archetype:TAG | module:Class")
+    slum.add_argument("--seed", type=int, default=1)
+    slum.add_argument("--pause", type=float, default=0.0, help="seconds to wait between requests")
+    slum.add_argument("--out", help="write per-hand results to this JSON file")
+    slum.set_defaults(func=cmd_slumbot)
 
     presets = sub.add_parser("presets", help="list ready-made experiment configs")
     presets.set_defaults(func=cmd_presets)

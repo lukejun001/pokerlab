@@ -10,6 +10,8 @@ chunks execute on one worker or many.
 * The button sits on seat ``h % players`` (advancing to the next occupied seat
   in continuous mode if that seat is sitting out).
 * Agents are rebuilt at the start of every chunk with chunk-specific seeds.
+* Duplicate mode replays each chunk's deals once per seat rotation, so every
+  agent holds every seat's cards; luck largely cancels between rotations.
 * In continuous mode, stacks, rebuys and public opponent stats also start
   fresh at every chunk, so a session lasts at most ``chunk_size`` hands.
 """
@@ -25,6 +27,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from pokerlab.agents import create_agent
+from pokerlab.analysis.luck import luck_adjustments
 from pokerlab.analysis.statistics import StatsCollector, action_flags
 from pokerlab.engine.cards import cards_str
 from pokerlab.engine.game import ChipConservationError, HandResult, StalledHandError, play_hand
@@ -71,10 +74,12 @@ class PublicStatsTracker:
         self.snapshot = MappingProxyType({s: PlayerPublicStats(**c) for s, c in self.counts.items()})
 
 
-def seat_lineup(config: SimulationConfig, chunk_index: int) -> list[dict]:
-    """Agent spec for each seat in this chunk."""
+def seat_lineup(config: SimulationConfig, chunk_index: int, rotation: int | None = None) -> list[dict]:
+    """Agent spec for each seat in this chunk (or in one duplicate rotation of it)."""
     specs = config.agent_specs()
     n = len(specs)
+    if rotation is not None:
+        return [specs[(seat - rotation) % n] for seat in range(n)]
     if config.seat_assignment == "rotate":
         shift = chunk_index % n
         return [specs[(seat - shift) % n] for seat in range(n)]
@@ -102,14 +107,51 @@ def _hand_log_entry(result: HandResult, names: dict[int, str]) -> dict:
 
 def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_count: int,
               log_dir: str | None = None) -> ChunkResult:
+    """Play one chunk; in duplicate mode, play its deals once per seat rotation."""
     started = time.perf_counter()
+    bb = config.big_blind
+    stats = StatsCollector(big_blind=bb)
+    profiles = ProfileSet() if config.collect_profiles else None
+    if not config.duplicate:
+        names = _play_lineup(config, chunk_index, hand_start, hand_count, seat_lineup(config, chunk_index),
+                             stats, profiles, log_dir, f"{chunk_index:05d}", None)
+    else:
+        # Every agent plays every seat of every deal; a deal's per-agent result,
+        # averaged over its rotations, is the unit for the standard error.
+        n = config.players
+        deal_nets: dict[int, dict[str, list[tuple[float, float]]]] = {}
+        names = {}
+        for rotation in range(n):
+            played = _play_lineup(config, chunk_index, hand_start, hand_count,
+                                  seat_lineup(config, chunk_index, rotation), stats, profiles, log_dir,
+                                  f"{chunk_index:05d}_r{rotation}", deal_nets)
+            names = names or played
+        for nets in deal_nets.values():
+            for agent_id, results in nets.items():
+                if len(results) == n:  # skip deals where a hand stalled in some rotation
+                    stats.record_duplicate_deal(agent_id, sum(r[0] for r in results) / n / bb)
+                    if config.luck_adjust:
+                        stats.record_adjusted_deal(agent_id, sum(r[1] for r in results) / n / bb)
+    return ChunkResult(
+        chunk_index=chunk_index,
+        hands=stats.table.hands,
+        stats=stats,
+        elapsed=time.perf_counter() - started,
+        seat_agents=names,
+        profiles=profiles,
+    )
+
+
+def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, hand_count: int,
+                 lineup: list[dict], stats: StatsCollector, profiles: ProfileSet | None,
+                 log_dir: str | None, tag: str, deal_nets: dict | None) -> dict[int, str]:
+    """Play hands ``hand_start..`` with one seating; returns seat -> agent id."""
     game = config.game_info()
     rake_function = make_rake_function(config.rake_config())
     n = config.players
     bb = config.big_blind
     starting_stack = config.starting_stack
 
-    lineup = seat_lineup(config, chunk_index)
     agents = {}
     seat_agents: dict[int, tuple[str, str]] = {}
     for seat, spec in enumerate(lineup):
@@ -117,11 +159,9 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
         agents[seat] = agent
         seat_agents[seat] = (agent.agent_id, agent.archetype)
 
-    stats = StatsCollector(big_blind=bb)
     for agent_id, archetype in seat_agents.values():
         stats.ensure(agent_id, archetype)
     tracker = PublicStatsTracker()
-    profiles = ProfileSet() if config.collect_profiles else None
     history: deque = deque(maxlen=config.history_window)
 
     continuous = config.mode == "continuous"
@@ -133,7 +173,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     log_file = None
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
-        log_file = open(Path(log_dir) / f"hands_chunk_{chunk_index:05d}.jsonl", "w", encoding="utf-8")
+        log_file = open(Path(log_dir) / f"hands_chunk_{tag}.jsonl", "w", encoding="utf-8")
     names = {seat: aid for seat, (aid, _) in seat_agents.items()}
 
     try:
@@ -193,6 +233,17 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
                 continue
 
             stats.record(result, seat_agents)
+            adjusted = dict(result.net)
+            if config.luck_adjust:
+                board_luck = luck_adjustments(result, config.small_blind, config.big_blind)
+                for seat in result.seats:
+                    adjusted[seat] = result.net[seat] - board_luck[seat] - agents[seat].take_correction()
+                    if deal_nets is None:
+                        stats.record_adjusted(names[seat], adjusted[seat] / bb)
+            if deal_nets is not None:
+                per_deal = deal_nets.setdefault(hand_id, {})
+                for seat in result.seats:
+                    per_deal.setdefault(names[seat], []).append((result.net[seat], adjusted[seat]))
             if profiles is not None:
                 profiles.add(HandRecord.from_result(result, names, bb))
             tracker.update(result)
@@ -213,12 +264,4 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     finally:
         if log_file:
             log_file.close()
-
-    return ChunkResult(
-        chunk_index=chunk_index,
-        hands=stats.table.hands,
-        stats=stats,
-        elapsed=time.perf_counter() - started,
-        seat_agents=names,
-        profiles=profiles,
-    )
+    return names

@@ -37,6 +37,35 @@ class HandRecord:
         return len(self.players)
 
     @classmethod
+    def from_public(cls, record, big_blind: float, name=lambda seat: f"seat{seat}") -> HandRecord:
+        """Convert a ``PublicHandRecord`` (what agents see after a hand): players are named by seat."""
+        from pokerlab.engine.actions import ActionType
+        from pokerlab.engine.observations import Street, position_labels
+
+        index = {seat: i for i, seat in enumerate(record.seats)}
+        actions = tuple(ActionRecord(index[a.seat], a.street, a.type, a.amount, a.all_in) for a in record.actions)
+        folded_preflop = {a.seat for a in actions if a.type is ActionType.FOLD and a.street == Street.PREFLOP}
+        folded = {a.seat for a in actions if a.type is ActionType.FOLD}
+        n = len(record.seats)
+        flop = tuple(i for i in range(n) if i not in folded_preflop) if len(record.board) >= 3 else ()
+        remaining = tuple(i for i in range(n) if i not in folded)
+        hole = tuple(tuple(record.shown_cards[s]) if s in record.shown_cards else None for s in record.seats)
+        return cls(
+            source="public",
+            hand_id=str(record.hand_id),
+            players=tuple(name(s) for s in record.seats),
+            positions=position_labels(n),
+            big_blind=big_blind,
+            actions=actions,
+            pot_before=(None,) * len(actions),
+            flop_seats=flop,
+            showdown_seats=remaining if len(remaining) > 1 else (),
+            net=tuple(record.net[s] for s in record.seats),
+            hole_cards=hole,
+            board=record.board,
+        )
+
+    @classmethod
     def from_result(cls, result: HandResult, names: Mapping[int, str], big_blind: float) -> HandRecord:
         """Convert a simulated ``HandResult``; ``names`` maps table seat -> agent id."""
         index = {seat: i for i, seat in enumerate(result.seats)}

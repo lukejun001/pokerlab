@@ -1,0 +1,141 @@
+"""Heads-up postflop spots: card-exact payoffs and a one-call solver.
+
+``ComboPayoffs`` evaluates terminals for combo ranges without 1326x1326
+matrix products where it can:
+
+* the opponent weight a hand can face (needed at every terminal) comes from
+  per-card sums: everything, minus combos sharing either card, plus the
+  identical combo counted twice;
+* on the river, the weight a hand beats comes from sorting the opponent's
+  combos by strength and the same per-card correction;
+* with cards to come, equity is precomputed as a matrix over runouts
+  (``ranges.equity_matrices``), so the leaf is a depth-limited estimate.
+
+``solve_spot`` builds the street tree from a game state, prunes empty hands,
+runs CFR+ and returns the solver with the combo indices it used.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from pokerlab.solver.ranges import COMBO_INDEX, COMBOS, _strengths, card_mask, equity_matrices
+from pokerlab.solver.street import Sizing, StreetSolver, StreetTree, build_street
+
+_C1 = np.array([c[0] for c in COMBOS])
+_C2 = np.array([c[1] for c in COMBOS])
+
+
+class ComboPayoffs:
+    def __init__(self, rows: np.ndarray, cols: np.ndarray, board: tuple[int, ...],
+                 samples: int = 60, seed: int = 0) -> None:
+        self.idx = (np.asarray(rows), np.asarray(cols))
+        self.c1 = (_C1[self.idx[0]], _C1[self.idx[1]])
+        self.c2 = (_C2[self.idx[0]], _C2[self.idx[1]])
+        # position of the identical combo in the other player's list (-1 if absent)
+        self.same = (self._match(self.idx[0], self.idx[1]), self._match(self.idx[1], self.idx[0]))
+        self.river = len(board) == 5
+        if self.river:
+            self.strength = (_strengths(self.idx[0], board), _strengths(self.idx[1], board))
+            self.order = (np.argsort(self.strength[1], kind="stable"), np.argsort(self.strength[0], kind="stable"))
+            self.sorted_strength = (self.strength[1][self.order[0]], self.strength[0][self.order[1]])
+            self.lt = (np.searchsorted(self.sorted_strength[0], self.strength[0], "left"),
+                       np.searchsorted(self.sorted_strength[1], self.strength[1], "left"))
+            self.le = (np.searchsorted(self.sorted_strength[0], self.strength[0], "right"),
+                       np.searchsorted(self.sorted_strength[1], self.strength[1], "right"))
+        else:
+            equity, valid = equity_matrices(self.idx[0], self.idx[1], board, samples, seed)
+            self.ev = (equity, (valid - equity).T)
+
+    @staticmethod
+    def _match(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        pos = {c: k for k, c in enumerate(b)}
+        return np.array([pos.get(c, -1) for c in a])
+
+    def _card_sums(self, o: int, reach_o: np.ndarray) -> np.ndarray:
+        return np.bincount(self.c1[o], reach_o, 52) + np.bincount(self.c2[o], reach_o, 52)
+
+    def _same_weight(self, p: int, reach_o: np.ndarray) -> np.ndarray:
+        same = self.same[p]
+        return np.where(same >= 0, reach_o[np.maximum(same, 0)], 0.0)
+
+    def mass(self, p: int, reach_o: np.ndarray) -> np.ndarray:
+        o = 1 - p
+        cs = self._card_sums(o, reach_o)
+        return reach_o.sum() - cs[self.c1[p]] - cs[self.c2[p]] + self._same_weight(p, reach_o)
+
+    def equity(self, p: int, reach_o: np.ndarray, all_in: bool = True) -> np.ndarray:
+        if not self.river:
+            return self.ev[p] @ reach_o
+        o = 1 - p
+        order = self.order[p]
+        w = reach_o[order]
+        cum = np.concatenate(([0.0], np.cumsum(w)))
+        n = len(w)
+        card_cum = np.zeros((52, n + 1))
+        np.add.at(card_cum, (self.c1[o][order], np.arange(1, n + 1)), w)
+        np.add.at(card_cum, (self.c2[o][order], np.arange(1, n + 1)), w)
+        np.cumsum(card_cum, axis=1, out=card_cum)
+        lt, le = self.lt[p], self.le[p]
+        c1, c2 = self.c1[p], self.c2[p]
+        wins = cum[lt] - card_cum[c1, lt] - card_cum[c2, lt]
+        ties = (cum[le] - cum[lt]) - (card_cum[c1, le] - card_cum[c1, lt]) - (card_cum[c2, le] - card_cum[c2, lt])
+        ties += self._same_weight(p, reach_o)  # the identical combo was subtracted twice
+        return wins + 0.5 * ties
+
+
+@dataclass
+class SpotSolution:
+    solver: StreetSolver
+    combos: tuple[np.ndarray, np.ndarray]  # combo index of each solver hand, per player
+
+    @property
+    def tree(self) -> StreetTree:
+        return self.solver.tree
+
+    def strategy(self, node: int, combo: tuple[int, int] | int) -> dict[str, float]:
+        """Action probabilities at ``node`` for one combo of the acting player."""
+        n = self.tree.nodes[node]
+        index = combo if isinstance(combo, (int, np.integer)) else COMBO_INDEX[tuple(sorted(combo))]
+        where = np.flatnonzero(self.combos[n.player] == index)
+        sigma = self.solver.average_strategy(node)
+        if not len(where):  # combo not in the range: fall back to the range's average play
+            weights = self.solver.ranges[n.player]
+            mix = (sigma * weights).sum(axis=1) / max(weights.sum(), 1e-12)
+            return dict(zip(n.actions, mix))
+        return dict(zip(n.actions, sigma[:, where[0]]))
+
+    def full_strategy(self, node: int) -> np.ndarray:
+        """Strategy at ``node`` as (actions, 1326); hands outside the range get zeros."""
+        n = self.tree.nodes[node]
+        out = np.zeros((len(n.actions), len(COMBOS)))
+        out[:, self.combos[n.player]] = self.solver.average_strategy(node)
+        return out
+
+
+def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], pot: float,
+               bets: tuple[float, float], behind: tuple[float, float], to_act: int, sizing: Sizing,
+               big_blind: float, acted: tuple[bool, bool] = (False, False), raises: int = 0,
+               last_raise: float | None = None, iterations: int = 150, samples: int = 60,
+               min_weight: float = 1e-6, locks: dict | None = None) -> SpotSolution:
+    """Solve a heads-up street from the given state; player 0 is out of position.
+
+    ``ranges`` are 1326-vectors of reach weights; combos touching the board or
+    lighter than ``min_weight`` (relative to the heaviest) are dropped.
+    """
+    live = card_mask(board)
+    combos = []
+    for r in ranges:
+        r = np.asarray(r, float) * live
+        top = r.max() if r.size else 0.0
+        combos.append(np.flatnonzero(r > top * min_weight) if top > 0 else np.flatnonzero(live))
+    tree = build_street(pot, bets, behind, to_act, sizing, big_blind, acted, raises, last_raise)
+    payoffs = ComboPayoffs(combos[0], combos[1], board, samples)
+    reach = (np.asarray(ranges[0], float)[combos[0]], np.asarray(ranges[1], float)[combos[1]])
+    solver = StreetSolver(tree, reach, payoffs)
+    if locks:
+        solver.locks.update(locks(solver, combos) if callable(locks) else locks)
+    solver.iterate(iterations)
+    return SpotSolution(solver, (combos[0], combos[1]))

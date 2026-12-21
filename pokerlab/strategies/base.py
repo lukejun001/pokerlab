@@ -37,6 +37,10 @@ class Strategy(ABC):
     def observe_hand(self, record: PublicHandRecord) -> None:
         """Public result of each finished hand, for opponent modeling."""
 
+    def take_correction(self) -> float:
+        """Luck of this strategy's own sampling in the last hand (chips, zero-mean); 0 if unknown."""
+        return 0.0
+
 
 class AgentStrategy(Strategy):
     """Runs any agent as a strategy, e.g. ``archetype:TAG`` as a control group."""
@@ -54,12 +58,21 @@ class AgentStrategy(Strategy):
 
 
 def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
-    """Build a strategy from ``equity`` (built-in default), ``archetype:<Name>``
+    """Build a strategy from ``equity`` (built-in default), ``gto`` (heads-up
+    solver), ``exploit`` (solver plus opponent modeling), ``archetype:<Name>``
     or an import path ``package.module:ClassName``."""
     if spec in ("equity", "heuristic", "default"):
         from pokerlab.strategies.heuristic import EquityStrategy
 
         return EquityStrategy(seed=seed, **params)
+    if spec == "gto":
+        from pokerlab.strategies.gto import GTOStrategy
+
+        return GTOStrategy(seed=seed, **params)
+    if spec == "exploit":
+        from pokerlab.strategies.exploit import ExploitStrategy
+
+        return ExploitStrategy(seed=seed, **params)
     if spec.startswith("archetype:"):
         from pokerlab.agents.opponents import ARCHETYPES
 
@@ -69,7 +82,7 @@ def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
         return AgentStrategy(ARCHETYPES[name](agent_id=name, seed=seed, **params), seed)
     module_name, _, class_name = spec.partition(":")
     if not class_name:
-        raise ValueError(f"strategy {spec!r} must be 'equity', 'archetype:<Name>' or 'module:Class'")
+        raise ValueError(f"strategy {spec!r} must be 'equity', 'gto', 'exploit', 'archetype:<Name>' or 'module:Class'")
     cls = getattr(importlib.import_module(module_name), class_name)
     if not (isinstance(cls, type) and issubclass(cls, Strategy)):
         raise TypeError(f"{spec} is not a Strategy subclass")

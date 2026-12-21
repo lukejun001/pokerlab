@@ -98,12 +98,25 @@ pokerlab/
   strategies/
     base.py          Strategy interface and loader
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
+    gto.py           GTOStrategy: heads-up solved preflop, re-solved postflop
+    exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies
+  solver/
+    tree.py, cfr.py  explicit game trees and CFR / CFR+
+    best_response.py exact best responses and exploitability
+    games.py         Kuhn and Leduc poker (known solutions, used to verify the solver)
+    ranges.py        1326-combo ranges and equity matrices
+    street.py        one street of heads-up betting, solved range vs range (vectorized CFR+)
+    postflop.py      card-exact payoffs and solve_spot
+    preflop.py       heads-up preflop over 169 classes (data/class_equity.json)
+  connectors/
+    slumbot.py       play against Slumbot's public heads-up API
   simulation/
     configurations.py  config loading, presets, overrides
     controller.py      runs one chunk: seating, button, stacks, rebuys, public stats
     batch.py           chunk plan, worker pool, stall timeout
   analysis/
     statistics.py    per-agent and table stats (mergeable)
+    luck.py          unbiased luck adjustment (board cards, own sampling)
     reporting.py     terminal report, CSV/JSON export
   history/
     records.py       HandRecord: one hand, from a file or a simulation
@@ -289,6 +302,97 @@ the hole cards in the data make that the natural next step. Pluribus-game
 players are strong professionals: a population of play-money players will
 look very different.
 
+## Game theory: solvers, GTO and exploitation
+
+The heads-up stack is built in layers, each checked before the next relies
+on it. Exploitability (what a perfect opponent would win against a strategy)
+is the yardstick throughout.
+
+| layer | status | how it is checked |
+|---|---|---|
+| CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
+| River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
+| Flop and turn spots | **approximate**: the street is solved exactly, later streets are valued at their raw equity (no further betting) | exploitability is exact for that simplified game only |
+| Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
+| Deep-stack preflop | **model**: flop leaves use equity with the out-of-position player realizing 90% (`oop_realization`) | results move a lot with that assumption; treat as a reasonable default, not a proven equilibrium |
+| `GTOStrategy` | heads-up only; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+
+**Commands.**
+
+```bash
+.venv/bin/python -m pokerlab simulate --preset heads_up --strategy gto --duplicate --hands 400
+```
+
+```bash
+.venv/bin/python -m pokerlab bench --strategies equity,gto,exploit --villains TAG,LAG,CallingStation,Maniac,Nit,Balanced
+```
+
+```bash
+.venv/bin/python -m pokerlab slumbot --hands 200 --strategy gto --out results/slumbot_gto.json
+```
+
+`--duplicate` plays every deal once per seat rotation so the cards cancel
+out; error bars are computed from per-deal results. `--luck-adjust` (on by
+default in `bench`) also reports a luck-adjusted win rate (`analysis/luck.py`,
+the chance and own-action parts of AIVAT): each board card's luck, the change
+in equity times the pot, is subtracted, and so is the luck of the solver
+strategies' own random choices, the value of the sampled action minus the
+policy's average. Both terms have mean exactly zero, so the estimate stays
+unbiased. `bench` runs heads-up
+duplicate matches for each strategy against each opponent (`--table` adds the
+ids of a fitted table as opponents). `slumbot` plays Slumbot's public
+heads-up API (200bb, blinds 50/100, no account); it reports Slumbot's
+variance-reduced `baseline_winnings` next to the raw result.
+
+**Speed.** A river solve over full ranges takes about 2.5 s (150
+iterations); real ranges are narrower. `GTOStrategy` averages roughly a second
+per heads-up hand, so benchmarks use many workers. Preflop solutions are
+solved once per process and cached.
+
+**Benchmark results** (`results/bench_long.json`): heads-up, 100bb, no rake,
+1,200 deals (2,400 hands) per match in duplicate, luck-adjusted, bb/100 for
+Hero with 95% intervals. MrBlue is the fitted profile of a Pluribus-game
+professional (see Real hand histories).
+
+| strategy | TAG | LAG | CallingStation | Nit | MrBlue | average |
+|---|---|---|---|---|---|---|
+| gto | +19 +/- 39 | **+65 +/- 47** | -20 +/- 74 | **+34 +/- 18** | +19 +/- 41 | **+23 +/- 21** |
+| exploit | -5 +/- 44 | +46 +/- 49 | **+153 +/- 91** | **+28 +/- 21** | +27 +/- 47 | **+50 +/- 25** |
+| equity | -7 +/- 13 | +22 +/- 28 | **+50 +/- 25** | **+9 +/- 6** | **-24 +/- 23** | **+10 +/- 9** |
+
+Bold intervals exclude zero. Over the five opponents both solver strategies
+win on average. The clearest single comparison is exploitation against the
+calling station: +173 +/- 117 bb/100 better than the GTO strategy, which
+does not adjust to a player who never folds. Exploit beats the equity
+baseline on average (+40 +/- 26); GTO's edge over it (+13 +/- 23) is not
+yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
++7.5 +/- 158 bb/100 on Slumbot's variance-reduced score, too few hands to say
+anything. These numbers measure results against particular opponents, not
+exploitability; a local best response would measure the latter and is not
+built yet.
+
+Variance reduction on these runs: luck adjustment cut the GTO strategy's
+interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
+mostly the opponent's own random choices in big pots, which only full AIVAT
+(the opponent's action probabilities) could remove; that is possible for this
+repository's own bots but not for Slumbot or people.
+
+One known weakness: opponent ranges
+are updated as if the opponent played the solved strategy, so errors compound
+against players who do not (a calling station keeps hands the model has
+discarded). `villain_floor` (e.g. 0.1) keeps a minimum probability for every
+opponent action when updating ranges; it is off by default until benchmarks
+show whether it helps.
+
+**Not done, and why.** A full heads-up blueprint (solving the whole game
+ahead of time, as Libratus did) is far beyond pure Python; the re-solving
+approach here is what such bots do at the table, but without a blueprint the
+flop and turn leaves are equity estimates. Six-handed play has no
+equilibrium guarantee at all and needs Pluribus-scale compute; the GTO and
+exploit strategies fall back to `EquityStrategy` when more than two players
+are in the hand.
+
 ## Extending
 
 **A new strategy for the experimental agent.** Subclass `Strategy` and
@@ -372,3 +476,6 @@ is a compiled evaluator package (for example `phevaluator` or `eval7`) behind
 - No antes or straddles, and one board only (no run-it-twice). Imported hands
   with a straddle are kept, but their positions are labeled as if unstraddled.
 - Imported hand histories are replayed on one core (about 170 hands/s).
+- The solver strategies are heads-up only, use a small bet-size abstraction
+  (33% and 75% pot bets, pot-size raises, all-in), and value flop and turn
+  spots with equity at the end of the street. Exploitation is postflop only.

@@ -28,3 +28,6 @@ class ExperimentalAgent(Agent):
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         self.strategy.observe_hand(record)
+
+    def take_correction(self) -> float:
+        return self.strategy.take_correction()

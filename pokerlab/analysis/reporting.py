@@ -53,6 +53,7 @@ def table_summary(result: BatchResult) -> dict[str, Any]:
         "mode": cfg.mode,
         "rake": cfg.rake,
         "seed": cfg.seed,
+        "duplicate": cfg.duplicate,
         "total_rake": t.rake,
         "rake_bb100_table": 100 * t.rake / cfg.big_blind / t.hands if t.hands else None,
         "raked_hand_share": t.raked_hands / t.hands if t.hands else None,
@@ -115,6 +116,11 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
         f"Rake:              {describe_rake(cfg.rake, cfg.big_blind)}",
         f"Seed:              {cfg.seed}",
     ]
+    if cfg.luck_adjust:
+        lines.append("Luck adjustment:   board cards and Hero's own sampling removed (unbiased; see analysis/luck.py)")
+    if cfg.duplicate:
+        lines.append(f"Duplicate:         {cfg.hands:,} deals x {cfg.players} seat rotations; "
+                     "error bars use per-deal results")
     if hero and hero in result.stats.agents:
         h = result.stats.agents[hero].summary(cfg.big_blind)
         lines += [
@@ -134,6 +140,11 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
             f"Aggression:        AFq {_pct(h['aggression_frequency'])}, AF {_fmt(h['aggression_factor'])}",
             f"WTSD / W$SD:       {_pct(h['wtsd'])} / {_pct(h['wsd'])}",
         ]
+        if h["adjusted_bb100"] is not None:
+            at = next(i for i, line in enumerate(lines) if line.startswith("Net bb/100")) + 1
+            lines.insert(at, f"Luck-adjusted:     {h['adjusted_bb100']:+.2f} bb/100  "
+                             f"(95% CI {h['adjusted_bb100'] - 1.96 * h['adjusted_bb100_std_error']:+.2f} to "
+                             f"{h['adjusted_bb100'] + 1.96 * h['adjusted_bb100_std_error']:+.2f})")
         ci_low, ci_high = h["bb100_ci95_low"], h["bb100_ci95_high"]
         if ci_low is not None and ci_low <= 0 <= ci_high:
             lines.append("Note: the 95% interval includes 0 bb/100; this win rate is not distinguishable from break-even.")
@@ -159,7 +170,7 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
             lines += ["", f"{hero} BY POSITION", f"{'position':<10}{'hands':>9}{'net bb/100':>12}{'+/-95%':>9}"]
             for _, r in positions.iterrows():
                 lines.append(f"{r['position']:<10}{r['hands']:>9,}{r['net_bb100']:>+12.1f}{1.96 * r['bb100_std_error']:>9.1f}")
-        if cfg.seat_assignment != "fixed":
+        if cfg.seat_assignment != "fixed" or cfg.duplicate:
             seats = bucket_table(result, "by_seat", "seat")
             seats = seats[seats.agent == hero].sort_values("seat")
             lines += ["", f"{hero} BY SEAT", f"{'seat':<10}{'hands':>9}{'net bb/100':>12}{'+/-95%':>9}"]

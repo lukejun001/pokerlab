@@ -181,3 +181,26 @@ def test_presets_ship_inside_the_package():
 
 def test_report_headers_are_ascii():
     render_report(run_batch(small(hands=40), progress=False)).encode("ascii")
+
+
+def test_duplicate_mode_plays_every_seat_of_every_deal():
+    config = small(players=3, hands=60, chunk_size=30, duplicate=True)
+    result = run_batch(config, progress=False)
+    assert result.stats.table.hands == 180
+    for stats in result.stats.agents.values():
+        assert stats.hands == 180
+        assert {seat: b.hands for seat, b in stats.by_seat.items()} == {0: 60, 1: 60, 2: 60}
+        assert stats.duplicate_deals == 60
+    assert sum(s.net for s in result.stats.agents.values()) == -result.stats.table.rake
+    assert "Duplicate:" in render_report(result)
+
+
+def test_duplicate_mode_is_deterministic_across_workers():
+    one = run_batch(small(players=3, hands=80, chunk_size=20, duplicate=True), progress=False)
+    many = run_batch(small(players=3, hands=80, chunk_size=20, duplicate=True, workers=3), progress=False)
+    assert summaries(one) == summaries(many)
+
+
+def test_duplicate_requires_independent_mode():
+    with pytest.raises(ValueError):
+        small(duplicate=True, mode="continuous")
