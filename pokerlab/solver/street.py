@@ -241,7 +241,25 @@ class StreetSolver:
             if node.player == p:
                 return -b[p] * mass
             return (self.tree.pot + b[0] + b[1] - b[p]) * mass
-        return (self.tree.pot + b[0] + b[1]) * self.payoffs.equity(p, reach_o, node.all_in) - b[p] * mass
+        if not hasattr(self, "_node_ids"):
+            self._node_ids = {id(n): i for i, n in enumerate(self.tree.nodes)}
+        key = self._leaf_key(self._node_ids[id(node)])
+        return (self.tree.pot + b[0] + b[1]) * self._leaf_equity(key, p, reach_o) - b[p] * mass
+
+    def _leaf_key(self, node_id: int):
+        """Which equity a leaf uses: all-in, the default leaf equity, or a payoff-specific
+        group (``payoffs.leaf_key``, e.g. a realization factor per preflop line)."""
+        if self.tree.nodes[node_id].all_in:
+            return ("all-in",)
+        key = getattr(self.payoffs, "leaf_key", None)
+        return ("leaf", key(node_id) if key else None)
+
+    def _leaf_equity(self, key, p: int, reach_o: np.ndarray) -> np.ndarray:
+        if key[0] == "all-in":
+            return self.payoffs.equity(p, reach_o, True)
+        if key[1] is None:
+            return self.payoffs.equity(p, reach_o, False)
+        return self.payoffs.leaf_equity(key[1], p, reach_o)
 
     # --- CFR+ ------------------------------------------------------------------
 
@@ -304,11 +322,12 @@ class StreetSolver:
         reach = np.stack([reach_o[i] for i in ids], axis=1)
         mass = self.payoffs.mass(p, reach)
         out: dict[int, np.ndarray] = {}
-        for all_in in (True, False):
-            cols = [k for k, i in enumerate(ids) if nodes[i].kind == LEAF and nodes[i].all_in == all_in]
-            if not cols:
-                continue
-            equity = self.payoffs.equity(p, reach[:, cols], all_in)
+        groups: dict = {}
+        for k, i in enumerate(ids):
+            if nodes[i].kind == LEAF:
+                groups.setdefault(self._leaf_key(i), []).append(k)
+        for key, cols in groups.items():
+            equity = self._leaf_equity(key, p, reach[:, cols])
             for c, k in enumerate(cols):
                 b = nodes[ids[k]].bets
                 out[ids[k]] = (self.tree.pot + b[0] + b[1]) * equity[:, c] - b[p] * mass[:, k]

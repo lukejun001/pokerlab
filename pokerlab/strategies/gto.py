@@ -27,7 +27,8 @@ from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.postflop import SpotSolution, solve_spot
-from pokerlab.solver.preflop import CLASSES, DEFAULT_REALIZATION, PreflopSolution, solve_preflop
+from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
+                                     solve_preflop)
 from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
 from pokerlab.solver.street import DECISION, Sizing, StreetTree
 from pokerlab.strategies.base import Strategy
@@ -37,10 +38,14 @@ TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 
 
-def preflop_solution(stack_bb: float, iterations: int, realization: float) -> PreflopSolution:
-    key = (round(stack_bb), iterations, realization)
+def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False) -> PreflopSolution:
+    """Cached preflop solution; ``measured`` uses per-line realization factors from
+    ``solver.realization`` when they exist for this stack depth."""
+    lines = measured_realization(stack_bb) if measured else None
+    key = (round(stack_bb), iterations, realization, bool(lines))
     if key not in _PREFLOP_CACHE:
-        _PREFLOP_CACHE[key] = solve_preflop(round(stack_bb), iterations=iterations, oop_realization=realization)
+        _PREFLOP_CACHE[key] = solve_preflop(round(stack_bb), iterations=iterations, oop_realization=realization,
+                                            lines=lines)
     return _PREFLOP_CACHE[key]
 
 
@@ -68,6 +73,7 @@ class GTOStrategy(Strategy):
         villain_floor: float = 0.0,
         turn_lookahead: bool = False,
         river_cards: int | None = None,
+        measured_preflop: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -82,6 +88,8 @@ class GTOStrategy(Strategy):
         # Turn solves play the river out (solver.lookahead) instead of assuming a check-down.
         self.turn_lookahead = turn_lookahead
         self.river_cards = river_cards
+        # Preflop leaves use realization factors measured per line (solver.realization) if available.
+        self.measured_preflop = measured_preflop
         self.fallback = EquityStrategy(seed=seed)
         self.stats: Counter = Counter()
         self.last_error: str | None = None
@@ -149,7 +157,7 @@ class GTOStrategy(Strategy):
         self.big_blind = obs.big_blind
         self.start_stack = {s: obs.stacks[s] + obs.bets[s] for s in seats}
         effective = min(self.start_stack.values()) / self.big_blind
-        self.preflop = preflop_solution(effective, self.preflop_iterations, self.realization)
+        self.preflop = preflop_solution(effective, self.preflop_iterations, self.realization, self.measured_preflop)
         self.scale = self.big_blind / TREE_BB  # engine chips per preflop-tree chip
         self.pf_node = 0
         self.pf_path: list[tuple[int, int]] = []

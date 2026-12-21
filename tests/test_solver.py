@@ -216,3 +216,32 @@ def test_lookahead_converges_and_changes_values():
     base.iterate(150)
     assert abs(sum(deep.expected_values()) - sum(base.expected_values())) < 1e-3 * 400  # zero-sum pot split
     assert abs(deep.expected_values()[0] - base.expected_values()[0]) > 0.5  # river play matters
+
+
+# --- preflop realization per line ---------------------------------------------------
+
+def test_per_line_realization_reduces_to_the_constant_model():
+    from pokerlab.solver.preflop import leaf_paths, leaf_signature, solve_preflop
+
+    plain = solve_preflop(40, iterations=200)
+    lines = {leaf_signature(plain.tree, path): 0.9 for _, path in leaf_paths(plain.tree)}
+    assert "raise:250,call" in lines
+    same = solve_preflop(40, iterations=200, lines=lines)
+    for node in plain.solver.regrets:
+        assert np.allclose(plain.solver.average_strategy(node), same.solver.average_strategy(node))
+    shifted = solve_preflop(40, iterations=200, lines={"raise:250,call": 0.6})
+    open_node = plain.tree.nodes[0]
+    raise_idx = open_node.actions.index("raise:250")
+    # a worse deal for the big blind after open-call makes the small blind open more often
+    assert shifted.solver.average_strategy(0)[raise_idx].mean() > plain.solver.average_strategy(0)[raise_idx].mean()
+
+
+def test_realization_is_measured_for_every_flop_line():
+    from pokerlab.solver.preflop import leaf_paths, solve_preflop
+    from pokerlab.solver.realization import measure
+
+    solution = solve_preflop(30, iterations=150)
+    measured = measure(solution, flops=1, iterations=15, samples=6)
+    assert len(measured) >= len(leaf_paths(solution.tree)) - 2  # lines nobody plays may be skipped
+    for r, weight in measured.values():
+        assert 0.3 < r < 2.0 and weight > 0

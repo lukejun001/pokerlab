@@ -105,6 +105,65 @@ def payoffs(oop_realization: float = 1.0) -> MatrixPayoffs:
     return MatrixPayoffs(equity, counts, leaf)
 
 
+class RealizedPayoffs(MatrixPayoffs):
+    """Class payoffs with a realization factor per preflop leaf (``per_node``: node id ->
+    factor; others use ``default``), e.g. measured by ``solver.realization``."""
+
+    def __init__(self, default: float, per_node: dict[int, float]) -> None:
+        counts = pair_counts()
+        self._counts, self._equity = counts, class_equity() * counts
+        super().__init__(self._equity, counts, counts - default * (counts - self._equity))
+        self.default = default
+        self.per_node = per_node
+        self._leaves: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+
+    def leaf_key(self, node_id: int) -> float:
+        return self.per_node.get(node_id, self.default)
+
+    def leaf_equity(self, realization: float, p: int, reach_o: np.ndarray) -> np.ndarray:
+        if realization not in self._leaves:
+            leaf = self._counts - realization * (self._counts - self._equity)
+            self._leaves[realization] = (leaf, (self._counts - leaf).T)
+        return self._leaves[realization][p] @ reach_o
+
+
+def leaf_signature(tree: StreetTree, path: list[tuple[int, int]]) -> str:
+    """Name of a preflop line, e.g. ``raise:250,call`` (amounts in tree chips)."""
+    return ",".join(tree.nodes[node].actions[action] for node, action in path)
+
+
+def leaf_paths(tree: StreetTree) -> list[tuple[int, list[tuple[int, int]]]]:
+    """``(leaf node id, path)`` for every leaf that sees a flop without an all-in."""
+    out = []
+    stack = [(0, [])]
+    while stack:
+        node_id, path = stack.pop()
+        node = tree.nodes[node_id]
+        if node.kind == "leaf":
+            if not node.all_in:
+                out.append((node_id, path))
+        elif node.kind == "decision":
+            for a, child in enumerate(node.children):
+                stack.append((child, path + [(node_id, a)]))
+    return sorted(out)
+
+
+REALIZATION_PATH = Path(__file__).parent / "data" / "preflop_realization.json"
+
+
+@lru_cache(maxsize=1)
+def _realization_data() -> dict:
+    if not REALIZATION_PATH.exists():
+        return {}
+    return json.loads(REALIZATION_PATH.read_text(encoding="utf-8")).get("stacks", {})
+
+
+def measured_realization(stack_bb: float) -> dict[str, float] | None:
+    """Per-line realization factors measured for this stack depth (``solver.realization``), if any."""
+    entry = _realization_data().get(str(round(stack_bb)))
+    return dict(entry["lines"]) if entry else None
+
+
 @dataclass
 class PreflopSolution:
     solver: StreetSolver
@@ -133,16 +192,25 @@ class PreflopSolution:
 
 
 def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterations: int = 2000,
-                  big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION) -> PreflopSolution:
+                  big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION,
+                  lines: dict[str, float] | None = None) -> PreflopSolution:
     """Solve heads-up preflop at ``stack_bb`` big blinds (chips = big blinds x ``big_blind``).
 
     ``oop_realization`` (see ``payoffs``) only affects pots that see a flop
-    without an all-in; push/fold results do not depend on it."""
+    without an all-in; push/fold results do not depend on it. ``lines`` sets
+    the factor per preflop line (``leaf_signature``), e.g. from
+    ``measured_realization``; lines not listed use ``oop_realization``."""
     stack = stack_bb * big_blind
     sb = big_blind / 2
     tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
     ones = np.ones(len(CLASSES))
-    solver = StreetSolver(tree, (ones, ones), payoffs(oop_realization))
+    if lines:
+        per_node = {node: lines[sig] for node, path in leaf_paths(tree)
+                    if (sig := leaf_signature(tree, path)) in lines}
+        pay = RealizedPayoffs(oop_realization, per_node)
+    else:
+        pay = payoffs(oop_realization)
+    solver = StreetSolver(tree, (ones, ones), pay)
     solver.iterate(iterations)
     return PreflopSolution(solver, big_blind, stack)
 
