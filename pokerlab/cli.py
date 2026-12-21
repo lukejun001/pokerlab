@@ -214,6 +214,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 print(f"  {strategy:>10} vs {villain:<16} (already in {out}, skipped)", file=sys.stderr)
                 continue
             opponent = dict(extra.get(villain, {"type": villain}))
+            if villain.startswith("strategy:"):  # another Hero strategy as the opponent (self-play)
+                opponent = {"type": "Experimental", "params": {"strategy": villain.split(":", 1)[1]}}
             if villain in ("LBR", "LBR-call"):  # best response to this very strategy
                 opponent = {"type": "LBR", "params": {"target": strategy,
                                                       "preflop": "call" if villain == "LBR-call" else "target"}}
@@ -319,7 +321,9 @@ def main(argv: list[str] | None = None) -> int:
 
     bench = sub.add_parser("bench", help="heads-up duplicate matches: strategies x opponents")
     bench.add_argument("--strategies", default="equity,gto,exploit")
-    bench.add_argument("--villains", default="TAG,LAG,CallingStation,Maniac,Nit,Balanced")
+    bench.add_argument("--villains", default="TAG,LAG,CallingStation,Maniac,Nit,Balanced",
+                       help="agent types, table ids, LBR / LBR-call (best response to the strategy) "
+                            "or strategy:<name> (e.g. strategy:gto for self-play)")
     bench.add_argument("--table", help="config whose lineup ids can be used as villains (e.g. a fitted table)")
     bench.add_argument("--deals", type=int, default=400, help="deals per match (each is played twice)")
     bench.add_argument("--stack-bb", type=float, default=100)
