@@ -399,11 +399,13 @@ strategy:
 
 | strategy | vs LBR | hands |
 |---|---|---|
-| gto | +21 +/- 87 | 1,600 |
-| gto with 3 solver iterations (sanity check) | **-201 +/- 188** | 400 |
+| gto vs LBR | +21 +/- 87 | 1,600 |
+| gto vs LBR-call (calls or checks every hand preflop) | +36 +/- 95 | 1,600 |
+| gto with 3 solver iterations vs LBR (sanity check) | **-201 +/- 188** | 400 |
 
 LBR finds no profitable exploit of the GTO strategy: its winnings are
-statistically zero. The sanity check shows it is not toothless: against the
+statistically zero, also when it enters every pot preflop so that the
+strategy's assumed opponent ranges are wrong (LBR-call). The sanity check shows it is not toothless: against the
 same strategy crippled to 3 iterations per solve it wins 2 big blinds a hand,
 mostly by shoving flops into a strategy that folds too much. This is a lower
 bound, not a proof of low exploitability: LBR assumes the hand checks down
