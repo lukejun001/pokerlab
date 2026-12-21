@@ -69,3 +69,12 @@ def test_gto_with_turn_lookahead_plays_whole_hands():
                            turn_lookahead=True, river_cards=8)
     assert strategy.stats["fallback_hands"] == 0, strategy.last_error
     assert strategy.stats["solves"] > 0
+
+
+def test_strategy_specs_carry_parameters():
+    from pokerlab.strategies.base import load_strategy, parse_spec
+
+    assert parse_spec("gto?turn_lookahead=true&river_cards=16&bets=[0.5,1.0]&x=abc") == (
+        "gto", {"turn_lookahead": True, "river_cards": 16, "bets": [0.5, 1.0], "x": "abc"})
+    strategy = load_strategy("gto?turn_lookahead=true&postflop_iterations=7", seed=1)
+    assert strategy.turn_lookahead and strategy.postflop_iterations == 7

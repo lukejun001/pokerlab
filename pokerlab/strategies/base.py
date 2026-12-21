@@ -57,10 +57,33 @@ class AgentStrategy(Strategy):
         self.agent.observe_hand(record)
 
 
+def parse_spec(spec: str) -> tuple[str, dict[str, Any]]:
+    """Split ``name?key=value&key=value`` into the name and its parameters.
+
+    Values are read as JSON where possible (``true``, ``16``, ``0.5``,
+    ``[0.33,0.75]``) and kept as strings otherwise, so variants can be named
+    on the command line: ``gto?turn_lookahead=true&river_cards=16``.
+    """
+    import json
+
+    name, _, query = spec.partition("?")
+    params: dict[str, Any] = {}
+    for part in filter(None, query.split("&")):
+        key, _, value = part.partition("=")
+        try:
+            params[key] = json.loads(value)
+        except ValueError:
+            params[key] = value
+    return name, params
+
+
 def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
     """Build a strategy from ``equity`` (built-in default), ``gto`` (heads-up
     solver), ``exploit`` (solver plus opponent modeling), ``archetype:<Name>``
-    or an import path ``package.module:ClassName``."""
+    or an import path ``package.module:ClassName``, optionally followed by
+    ``?key=value&...`` parameters (see ``parse_spec``)."""
+    spec, extra = parse_spec(spec)
+    params = {**extra, **params}
     if spec in ("equity", "heuristic", "default"):
         from pokerlab.strategies.heuristic import EquityStrategy
 
