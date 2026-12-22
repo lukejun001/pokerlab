@@ -271,37 +271,42 @@ def _match(table, at, n, probs):
 
 
 @njit(nogil=True)
-def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength):
-    """Value of node ``i`` for ``p``, who tries every action; the others sample from their strategy."""
+def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength, work, depth):
+    """Value of node ``i`` for ``p``, who tries every action; the others sample from their strategy.
+
+    ``work[depth]`` holds this node's probabilities and values (allocating them here would dominate the cost)."""
     if not (live[i] >> p) & 1:
         return -paid[i, p]
     q = player[i]
+    while q >= 0 and q != p:  # opponents, one sampled action each
+        n = count[i]
+        at = offset[i] + np.int64(bucket[street[i], q]) * n
+        probs = work[depth, 0]
+        _match(regrets, at, n, probs)
+        x, chosen = np.random.random(), n - 1
+        for a in range(n):
+            sums[at + a] += probs[a]
+        for a in range(n):
+            x -= probs[a]
+            if x < 0:
+                chosen = a
+                break
+        i = child[start[i] + chosen]
+        q = player[i]
     if q < 0:
         return _payoff(q, live[i], paid[i], strength, p)
     n = count[i]
     at = offset[i] + np.int64(bucket[street[i], q]) * n
-    probs = np.empty(4, np.float32)
+    probs, values = work[depth, 0], work[depth, 1]
     _match(regrets, at, n, probs)
-    if q == p:
-        values = np.empty(4, np.float32)
-        mean = np.float32(0)
-        for a in range(n):
-            values[a] = _walk(child[start[i] + a], p, player, street, live, paid, start, count, child, offset,
-                              regrets, sums, bucket, strength)
-            mean += probs[a] * values[a]
-        for a in range(n):
-            regrets[at + a] += values[a] - mean
-        return mean
-    x, chosen = np.random.random(), n - 1
+    mean = np.float32(0)
     for a in range(n):
-        sums[at + a] += probs[a]
+        values[a] = _walk(child[start[i] + a], p, player, street, live, paid, start, count, child, offset,
+                          regrets, sums, bucket, strength, work, depth + 1)
+        mean += probs[a] * values[a]
     for a in range(n):
-        x -= probs[a]
-        if x < 0:
-            chosen = a
-            break
-    return _walk(child[start[i] + chosen], p, player, street, live, paid, start, count, child, offset, regrets,
-                 sums, bucket, strength)
+        regrets[at + a] += values[a] - mean
+    return mean
 
 
 @njit(nogil=True)
@@ -309,10 +314,12 @@ def _train(seed, deals, seats, player, street, live, paid, start, count, child, 
            cards, flop, pre_b, flop_b, turn_b, river_b):
     np.random.seed(seed)
     bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
+    work = np.empty((64, 2, 4), np.float32)
     for _ in range(deals):
         _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength)
         for p in seats:
-            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength)
+            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength,
+                  work, 0)
 
 
 @njit(cache=True, nogil=True)

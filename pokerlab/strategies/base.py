@@ -97,7 +97,8 @@ def split_specs(text: str) -> list[str]:
 
 def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
     """Build a strategy from ``equity`` (built-in default), ``gto`` (heads-up
-    solver), ``exploit`` (solver plus opponent modeling), ``archetype:<Name>``
+    solver), ``exploit`` (solver plus opponent modeling), ``blueprint`` (six-handed
+    self-play solution), ``archetype:<Name>``
     or an import path ``package.module:ClassName``, optionally followed by
     ``?key=value&...`` parameters (see ``parse_spec``)."""
     spec, extra = parse_spec(spec)
@@ -114,6 +115,10 @@ def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
         from pokerlab.strategies.exploit import ExploitStrategy
 
         return ExploitStrategy(seed=seed, **params)
+    if spec == "blueprint":
+        from pokerlab.strategies.blueprint import BlueprintStrategy
+
+        return BlueprintStrategy(seed=seed, **params)
     if spec.startswith("archetype:"):
         from pokerlab.agents.opponents import ARCHETYPES
 
@@ -123,7 +128,7 @@ def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
         return AgentStrategy(ARCHETYPES[name](agent_id=name, seed=seed, **params), seed)
     module_name, _, class_name = spec.partition(":")
     if not class_name:
-        raise ValueError(f"strategy {spec!r} must be 'equity', 'gto', 'exploit', 'archetype:<Name>' or 'module:Class'")
+        raise ValueError(f"strategy {spec!r} must be 'equity', 'gto', 'exploit', 'blueprint', 'archetype:<Name>' or 'module:Class'")
     cls = getattr(importlib.import_module(module_name), class_name)
     if not (isinstance(cls, type) and issubclass(cls, Strategy)):
         raise TypeError(f"{spec} is not a Strategy subclass")

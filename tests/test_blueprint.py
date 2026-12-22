@@ -86,3 +86,19 @@ def test_self_play_is_zero_sum_and_beats_random_play(boards):
     assert mean.sum() == pytest.approx(0, abs=1e-3)
     mean, error = trainer.play([random] * 3 + [trainer.sums] + [random] * 2, 100_000, 4)
     assert mean[3] - error[3] > 1
+
+
+def test_strategy_plays_whole_hands_from_a_saved_blueprint(boards, tmp_path):
+    from pokerlab.simulation.batch import run_batch
+    from pokerlab.simulation.configurations import SimulationConfig
+
+    trainer = Trainer(GameSpec(limps=False), boards)
+    trainer.batch(40_000, 4)
+    path = tmp_path / "small.npz"
+    trainer.save(path)
+    hero = {"type": "Experimental", "id": "Hero", "params": {"strategy": "blueprint", "strategy_params": {"path": str(path)}}}
+    config = SimulationConfig(name="t", hands=60, seed=1, players=6, starting_stack_bb=100, workers=1,
+                              lineup=[hero] + [{"type": x} for x in ("TAG", "LAG", "CallingStation", "Balanced", "Nit")])
+    counts = run_batch(config).diagnostics["Hero"]
+    assert counts["blueprint preflop"] > 30
+    assert not any("out of step" in k for k in counts), counts
