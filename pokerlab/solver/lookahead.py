@@ -30,7 +30,7 @@ import numpy as np
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import COMBOS
-from pokerlab.solver.street import DECISION, LEAF, FlatTree, Sizing, StreetSolver, StreetTree, build_street
+from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
 # One bet size and no raises: river subtrees value the turn leaves, they are not played from
 # (the river is re-solved with the full menu when it comes).
@@ -71,7 +71,7 @@ class RiverCards:
             self.same.append(same)
 
 
-class LookaheadSolver(StreetSolver):
+class LookaheadSolver(BulkSolver):
     """CFR+ over a turn tree whose leaves continue into river subtrees for all river cards."""
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
@@ -114,8 +114,6 @@ class LookaheadSolver(StreetSolver):
         if self.leaves:
             values[self.leaves] = self._river_pass(p, reach_o[self.leaves], reach_p[self.leaves], self._mode)
 
-    _mode = ck.TRAIN
-
     def _river_pass(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray, mode: int) -> np.ndarray:
         """Values of all turn leaves for ``p`` (rows as in ``self.leaves``): one sweep through every river."""
         o, sub, r = 1 - p, self.sub, self.river
@@ -127,26 +125,3 @@ class LookaheadSolver(StreetSolver):
         turn_bets = self.flat.bets[self.leaves, p]
         mass = self.payoffs.mass(p, np.ascontiguousarray(reach_o.T))
         return values * self.weight[p] - (mass * turn_bets).T
-
-    # --- evaluation --------------------------------------------------------------
-
-    def _values(self, node_id, p, reach_o, best):
-        """Reach forward, all river subtrees in one pass, values back up (whole subtree at once)."""
-        f, o = self.flat, 1 - p
-        sigma = [np.empty_like(s) for s in self._sigma]
-        for i, node in enumerate(self.tree.nodes):
-            if node.kind == DECISION:
-                sigma[node.player][f.row[i]:f.row[i] + len(node.actions)] = self.average_strategy(i)
-        reach = np.zeros((len(f), len(self.ranges[o])))
-        own = np.zeros((len(f), len(self.ranges[p])))
-        reach[node_id] = reach_o  # everything outside this subtree keeps reach zero
-        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, node_id, self.flat.end(node_id))
-        values = np.empty_like(own)
-        self._mode = ck.BEST if best else ck.AVERAGE
-        try:
-            self._terminals(p, reach, own, values)
-        finally:
-            self._mode = ck.TRAIN
-        ck.backward(*f.links, p, sigma[p], values, self._regrets[p], self._sums[p], own, 0.0,
-                    ck.BEST if best else ck.AVERAGE)
-        return values[node_id]

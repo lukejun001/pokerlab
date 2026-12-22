@@ -27,7 +27,7 @@ include = ["pokerlab*"]
 [tool.setuptools.package-data]
 "pokerlab.agents" = ["data/*.json"]
 "pokerlab" = ["configs/*.yaml"]
-"pokerlab.solver" = ["data/*.json"]
+"pokerlab.solver" = ["data/*.json", "data/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -141,14 +141,15 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                big_blind: float, acted: tuple[bool, bool] = (False, False), raises: int = 0,
                last_raise: float | None = None, iterations: int = 150, samples: int = 60,
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
-               river_cards: int | None = None) -> SpotSolution:
+               river_cards: int | None = None, leaf_model=None) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``ranges`` are 1326-vectors of reach weights; combos touching the board or
     lighter than ``min_weight`` (relative to the heaviest) are dropped.
     ``lookahead`` (turn only): play the river out under every turn leaf
     (``solver.lookahead``) instead of valuing leaves by equity; ``river_cards``
-    samples that many river cards instead of all of them.
+    samples that many river cards instead of all of them. ``leaf_model`` (flop
+    only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves.
     """
     live = card_mask(board)
     combos = []
@@ -165,6 +166,11 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         stacks = (bets[0] + behind[0], bets[1] + behind[1])
         solver = LookaheadSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks,
                                  river_cards=river_cards)
+    elif leaf_model is not None and len(board) == 3:
+        from pokerlab.solver.leafmodel import LeafModelSolver
+
+        stacks = (bets[0] + behind[0], bets[1] + behind[1])
+        solver = LeafModelSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks, leaf_model)
     else:
         solver = StreetSolver(tree, reach, payoffs)
     if locks:

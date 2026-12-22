@@ -445,3 +445,33 @@ class StreetSolver:
     def exploitability_pct(self) -> float:
         root = self.tree.nodes[0]
         return 100 * self.exploitability() / (self.tree.pot + root.bets[0] + root.bets[1])
+
+
+class BulkSolver(StreetSolver):
+    """A street solver that also evaluates in whole-tree sweeps, for leaves that are valued
+    together (river subtrees, value models) and may need both players' reach."""
+
+    _mode = ck.TRAIN
+
+    def _values(self, node_id: int, p: int, reach_o: np.ndarray, best: bool) -> np.ndarray:
+        f, o = self.flat, 1 - p
+        sigma = [np.empty_like(s) for s in self._sigma]
+        for i, node in enumerate(self.tree.nodes):
+            if node.kind == DECISION:
+                sigma[node.player][f.row[i]:f.row[i] + len(node.actions)] = self.average_strategy(i)
+        own = np.zeros((len(f), len(self.ranges[p])))
+        reach = np.zeros((len(f), len(self.ranges[o])))
+        own[0], reach[0] = self.ranges[p], self.ranges[o]
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach)
+        reach[:] = 0  # only the subtree matters: the opponent arrives at ``node_id`` with ``reach_o``
+        reach[node_id] = reach_o
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, node_id, f.end(node_id))
+        values = np.empty_like(own)
+        self._mode = ck.BEST if best else ck.AVERAGE
+        try:
+            self._terminals(p, reach, own, values)
+        finally:
+            self._mode = ck.TRAIN
+        ck.backward(*f.links, p, sigma[p], values, self._regrets[p], self._sums[p], own, 0.0,
+                    ck.BEST if best else ck.AVERAGE)
+        return values[node_id]
