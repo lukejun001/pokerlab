@@ -315,6 +315,32 @@ def match_all(kind, player, n_act, row, p, regrets, sigma):
             _normalize(regrets, row[i], n_act[i], regrets.shape[1], sigma)
 
 
+# --- learned leaf values ----------------------------------------------------------
+
+@njit(cache=True, fastmath=True)
+def leaf_network(equity, by_hand, by_leaf, w_equity, w2, b2, w3, b3, out):
+    """Two softsign layers for every hand and leaf. The first layer's input splits into the hand's
+    equity at the leaf, terms fixed per hand and terms fixed per leaf, so it is a sum of three."""
+    n = len(b2)
+    one = np.float32(1)
+    first, second = np.empty(n, np.float32), np.empty(n, np.float32)
+    for h in range(equity.shape[0]):
+        for l in range(equity.shape[1]):
+            e = np.float32(equity[h, l] - 0.5)
+            for i in range(n):
+                x = e * w_equity[i] + by_hand[h, i] + by_leaf[l, i]
+                first[i] = x / (one + abs(x))
+                second[i] = b2[i]
+            for i in range(n):
+                a = first[i]
+                for j in range(n):
+                    second[j] += a * w2[i, j]
+            total = b3
+            for j in range(n):
+                total += second[j] / (one + abs(second[j])) * w3[j]
+            out[h, l] = total
+
+
 # --- river subtrees under turn leaves -----------------------------------------------
 
 @njit(cache=True, fastmath=True)

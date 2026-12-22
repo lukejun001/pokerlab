@@ -87,8 +87,12 @@ def leaf_features(equity: tuple[np.ndarray, np.ndarray], weight: tuple[np.ndarra
     return x
 
 
+def softsign(x: np.ndarray) -> np.ndarray:
+    return x / (1 + np.abs(x))
+
+
 class LeafModel:
-    """Two tanh layers; predicts the difference between a hand's pot share and its equity."""
+    """Two softsign layers; predicts the difference between a hand's pot share and its equity."""
 
     def __init__(self, weights: list[np.ndarray]) -> None:
         self.weights = [np.asarray(w, np.float32) for w in weights]
@@ -104,9 +108,22 @@ class LeafModel:
     def __call__(self, x: np.ndarray) -> np.ndarray:
         shape = x.shape[:-1]
         w1, b1, w2, b2, w3, b3 = self.weights
-        h = np.tanh(x.reshape(-1, x.shape[-1]) @ w1 + b1)
-        h = np.tanh(h @ w2 + b2)
+        h = softsign(x.reshape(-1, x.shape[-1]) @ w1 + b1)
+        h = softsign(h @ w2 + b2)
         return (h @ w3 + b3).reshape(shape)
+
+    def static_part(self, static: np.ndarray, p: int) -> np.ndarray:
+        """First-layer terms fixed per hand during a solve (``FEATURES`` 4 to 7, and the bias)."""
+        w1, b1 = self.weights[:2]
+        return (static.T.astype(np.float32) @ w1[4:7] + (p - 0.5) * w1[7] + b1).astype(np.float32)
+
+    def gains(self, equity: np.ndarray, by_hand: np.ndarray, mean, spread, other, spr) -> np.ndarray:
+        """``self(leaf_features(...))``, compiled, for ``(hands, leaves)`` equities."""
+        w1, _, w2, b2, w3, b3 = self.weights
+        by_leaf = (np.stack([mean - 0.5, spread, other, np.log1p(spr) / 3], axis=1) @ w1[[1, 2, 3, 8]]).astype(np.float32)
+        out = np.empty(equity.shape)
+        ck.leaf_network(equity, by_hand, by_leaf, w1[0], w2, b2, w3, b3[0], out)
+        return out
 
 
 @lru_cache(maxsize=1)
@@ -115,14 +132,17 @@ def default_model() -> LeafModel | None:
 
 
 class LeafModelSolver(BulkSolver):
-    """A flop solver whose non-all-in leaves are valued by a ``LeafModel``."""
+    """A flop solver whose non-all-in leaves are valued by a ``LeafModel``.
+
+    The model values each player's hands separately, so its two sides need not add up to the pot;
+    at every leaf the difference is split evenly over all hands of both players (as DeepStack does)."""
 
     def __init__(self, tree, ranges, payoffs, combos, board, stacks, model: LeafModel) -> None:
         super().__init__(tree, ranges, payoffs)
         self.model = model
         self.leaves = np.array([i for i, n in enumerate(tree.nodes) if n.kind == LEAF and not n.all_in], dtype=np.int64)
         self._leaf_set = frozenset(self.leaves.tolist())
-        self.static = tuple(static_features(c, board) for c in combos)
+        self.static = tuple(model.static_part(static_features(c, board), q) for q, c in enumerate(combos))
         pots = self.flat.pots[self.leaves]
         behind = min(stacks) - self.flat.bets[self.leaves].max(axis=1) if len(self.leaves) else np.zeros(0)
         self.spr = behind / np.maximum(pots, 1e-9)
@@ -134,16 +154,20 @@ class LeafModelSolver(BulkSolver):
             return
         o = 1 - p
         reach = {p: np.ascontiguousarray(reach_p[self.leaves].T), o: np.ascontiguousarray(reach_o[self.leaves].T)}
-        equity, weight, mass = [None, None], [None, None], None
+        equity, weight, mass, stats = [None, None], [None, None], [None, None], [None, None]
         for q in (0, 1):
-            m = self.payoffs.mass(q, reach[1 - q])
-            equity[q] = self.payoffs.equity(q, reach[1 - q]) / np.maximum(m, 1e-12)
-            weight[q] = reach[q] * m
-            if q == p:
-                mass = m
-        gain = self.model(leaf_features(equity, weight, self.static[p], p, self.spr))
-        share = np.clip(equity[p] + gain, 0.0, 1.5)
-        values[self.leaves] = ((share * self.pots - self.flat.bets[self.leaves, p]) * mass).T
+            mass[q] = self.payoffs.mass(q, reach[1 - q])
+            equity[q] = self.payoffs.equity(q, reach[1 - q]) / np.maximum(mass[q], 1e-12)
+            weight[q] = reach[q] * mass[q]
+            stats[q] = _spread(equity[q], weight[q])
+        shares, total = [None, None], 0.0
+        for q in (0, 1):
+            mean, spread = stats[q]
+            gain = self.model.gains(equity[q], self.static[q], mean, spread, stats[1 - q][1], self.spr)
+            shares[q] = np.clip(equity[q] + gain, 0.0, 2.0)
+            total = total + _spread(shares[q], weight[q])[0]
+        share = shares[p] - (total - 1.0) / 2
+        values[self.leaves] = ((share * self.pots - self.flat.bets[self.leaves, p]) * mass[p]).T
 
 
 # --- training data --------------------------------------------------------------------
@@ -271,11 +295,13 @@ def train(path: Path, hidden: int = 24, epochs: int = 30, seed: int = 0, out: Pa
         order = rng.permutation(len(xt))
         for i in range(0, len(order) - batch + 1, batch):
             k = order[i:i + batch]
-            a1 = np.tanh(xt[k] @ w[0] + w[1])
-            a2 = np.tanh(a1 @ w[2] + w[3])
+            z1 = xt[k] @ w[0] + w[1]
+            a1 = softsign(z1)
+            z2 = a1 @ w[2] + w[3]
+            a2 = softsign(z2)
             err = (a2 @ w[4] + w[5] - yt[k]) / batch
-            d2 = err[:, None] * w[4] * (1 - a2 ** 2)
-            d1 = d2 @ w[2].T * (1 - a1 ** 2)
+            d2 = err[:, None] * w[4] / (1 + np.abs(z2)) ** 2
+            d1 = d2 @ w[2].T / (1 + np.abs(z1)) ** 2
             grads = [xt[k].T @ d1, d1.sum(0), a1.T @ d2, d2.sum(0), a2.T @ err, err.sum(keepdims=True)]
             step += 1
             for j, g in enumerate(grads):

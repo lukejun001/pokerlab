@@ -303,3 +303,38 @@ def test_compiled_traversal_matches_the_recursive_reference():
     for i in fast.regrets:
         assert np.allclose(fast.regrets[i], slow.regrets[i], atol=1e-2)
         assert np.allclose(fast.average_strategy(i), slow.average_strategy(i), atol=1e-3)
+
+
+# --- learned flop leaf values --------------------------------------------------------
+
+def _random_leaf_model(scale=0.3):
+    from pokerlab.solver.leafmodel import FEATURES, LeafModel
+
+    rng, h = np.random.default_rng(0), 6
+    return LeafModel([scale * rng.normal(size=s) for s in ((len(FEATURES), h), (h,), (h, h), (h,), (h,), (1,))])
+
+
+def test_compiled_leaf_network_matches_the_plain_model():
+    from pokerlab.solver.leafmodel import _spread, leaf_features
+
+    rng, model = np.random.default_rng(1), _random_leaf_model()
+    equity = [rng.random((30, 4)), rng.random((20, 4))]
+    weight = [rng.random((30, 4)), rng.random((20, 4))]
+    static, spr = rng.random((3, 30)), np.array([0.5, 1.0, 4.0, 13.0])
+    plain = model(leaf_features(equity, weight, static, 0, spr))
+    mean, spread = _spread(equity[0], weight[0])
+    fast = model.gains(equity[0], model.static_part(static, 0), mean, spread, _spread(equity[1], weight[1])[1], spr)
+    assert np.allclose(plain, fast, atol=1e-5)
+
+
+def test_flop_solve_with_a_leaf_model_splits_the_pot_and_converges():
+    from pokerlab.solver.postflop import solve_spot
+
+    rng = np.random.default_rng(2)
+    ranges = tuple(np.where(rng.random(1326) < 0.2, rng.random(1326), 0.0) for _ in range(2))
+    args = ((3, 17, 30), ranges, 600.0, (0.0, 0.0), (3000.0, 3000.0), 0, Sizing(), 100.0)
+    plain = solve_spot(*args, iterations=60, samples=10).solver
+    solver = solve_spot(*args, iterations=60, samples=10, leaf_model=_random_leaf_model()).solver
+    assert np.isclose(sum(solver.expected_values()), 600.0, rtol=1e-6)
+    assert solver.exploitability_pct() < 5
+    assert abs(solver.expected_values()[0] - plain.expected_values()[0]) > 0.5
