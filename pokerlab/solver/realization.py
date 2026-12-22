@@ -86,44 +86,62 @@ def consistent_realization(stack_bb: float, rounds: int = 3, flops: int = 16, pr
     return {"lines": lines, "measured": history, "rounds": rounds, "flops": flops}
 
 
-def measure_classes(solution: PreflopSolution, flops: int = 16, iterations: int = 80, samples: int = 30,
-                    seed: int = 0, postflop: Sizing = Sizing(), leaf_model=None) -> dict[str, dict[str, np.ndarray]]:
-    """Per line, each class's flop-solved realization (pot share / equity share; ``sb``/``bb``) and weight."""
+def measure_ranges(oop: np.ndarray, ip: np.ndarray, pot: float, behind: float, big_blind: float, rng: random.Random,
+                   flops: int = 16, iterations: int = 80, samples: int = 30, postflop: Sizing = Sizing(),
+                   leaf_model=None) -> dict[str, np.ndarray]:
+    """Each class's flop-solved realization (pot share / equity share) when these class ranges see a flop."""
     from pokerlab.solver.ranges import combo_classes
 
     class_of = np.array([CLASSES.index(c) for c in combo_classes()])
+    ranges = tuple(expand_classes(dict(zip(CLASSES, r))) for r in (oop, ip))
+    ev, eq, mass = (np.zeros((2, len(CLASSES))) for _ in range(3))
+    # chips are scaled so that sizes, which are rounded to whole chips, stay fine-grained
+    unit = 100.0 / big_blind
+    for _ in range(flops):
+        board = tuple(rng.sample(range(52), 3))
+        spot = solve_spot(board, ranges, pot * unit, (0.0, 0.0), (behind * unit, behind * unit), 0, postflop, 100.0,
+                          iterations=iterations, samples=samples, min_weight=1e-3, leaf_model=leaf_model)
+        sv = spot.solver
+        for p in (0, 1):
+            reach_o, own = sv.ranges[1 - p], sv.ranges[p]
+            classes = class_of[spot.combos[p]]
+            np.add.at(ev[p], classes, own * sv._values(0, p, reach_o, False) / (pot * unit))
+            np.add.at(eq[p], classes, own * sv.payoffs.equity(p, reach_o))
+            np.add.at(mass[p], classes, own * sv.payoffs.mass(p, reach_o))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ratio = np.where(eq > 0, ev / eq, np.nan)  # same boards on both sides, so board luck cancels
+    return {"oop": ratio[0], "ip": ratio[1], "oop_weight": mass[0], "ip_weight": mass[1]}
+
+
+def move_factors(model: dict, m: dict, reach_oop: np.ndarray, reach_ip: np.ndarray, step: float,
+                 min_weight: float = 0.02, clip: tuple[float, float] = (0.2, 3.0)) -> tuple[dict, float]:
+    """Move per-class factors toward a measurement; also the mean gap between measured and model shares."""
+    oop, ip = np.array(model["oop"], float), np.array(model["ip"], float)
+    f_oop, f_ip, e_oop, e_ip = model_shares(oop, ip, reach_oop, reach_ip)
+    errors = []
+    for factors, want, have, weight in ((oop, m["oop"] * e_oop, f_oop, m["oop_weight"]),
+                                        (ip, m["ip"] * e_ip, f_ip, m["ip_weight"])):
+        ok = (weight > min_weight * weight.max()) & np.isfinite(want) & np.isfinite(have) & (have > 0)
+        factors[ok] = np.clip(factors[ok] * (np.clip(want[ok], 0.01, None) / have[ok]) ** step, *clip)
+        errors.append(float(np.average(np.abs(want[ok] - have[ok]), weights=weight[ok])) if ok.any() else 0.0)
+    return {"oop": np.round(oop, 4).tolist(), "ip": np.round(ip, 4).tolist()}, float(np.mean(errors))
+
+
+def measure_classes(solution: PreflopSolution, flops: int = 16, iterations: int = 80, samples: int = 30,
+                    seed: int = 0, postflop: Sizing = Sizing(), leaf_model=None) -> dict[str, dict[str, np.ndarray]]:
+    """Per heads-up preflop line, ``measure_ranges`` by seat (``sb``/``bb``)."""
     tree = solution.tree
     out = {}
     for node_id, path in leaf_paths(tree):
         leaf = tree.nodes[node_id]
-        r_sb = expand_classes(dict(zip(CLASSES, solution.range_after(path, 0))))
-        r_bb = expand_classes(dict(zip(CLASSES, solution.range_after(path, 1))))
-        if r_sb.sum() * r_bb.sum() / 1326 ** 2 < 1e-6:
+        sb, bb = solution.range_after(path, 0), solution.range_after(path, 1)
+        if expand_classes(dict(zip(CLASSES, sb))).sum() * expand_classes(dict(zip(CLASSES, bb))).sum() / 1326 ** 2 < 1e-6:
             continue
-        pot = leaf.bets[0] + leaf.bets[1]
-        behind = (solution.stack - leaf.bets[1], solution.stack - leaf.bets[0])
-        rng = random.Random(f"realization-classes-{seed}-{leaf_signature(tree, path)}")
-        ev = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
-        eq = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
-        mass = {p: np.zeros(len(CLASSES)) for p in (0, 1)}
-        for _ in range(flops):
-            board = tuple(rng.sample(range(52), 3))
-            spot = solve_spot(board, (r_bb, r_sb), pot, (0.0, 0.0), behind, 0, postflop, solution.big_blind,
-                              iterations=iterations, samples=samples, min_weight=1e-3, leaf_model=leaf_model)
-            sv = spot.solver
-            for p in (0, 1):  # postflop: 0 = big blind, 1 = small blind
-                reach_o = sv.ranges[1 - p]
-                own = sv.ranges[p]
-                classes = class_of[spot.combos[p]]
-                np.add.at(ev[p], classes, own * sv._values(0, p, reach_o, False) / pot)
-                np.add.at(eq[p], classes, own * sv.payoffs.equity(p, reach_o))
-                np.add.at(mass[p], classes, own * sv.payoffs.mass(p, reach_o))
-        with np.errstate(invalid="ignore", divide="ignore"):
-            # Realization ratio: pot share over equity share on the same boards (board luck cancels).
-            out[leaf_signature(tree, path)] = {
-                "sb": np.where(eq[1] > 0, ev[1] / eq[1], np.nan), "sb_weight": mass[1],
-                "bb": np.where(eq[0] > 0, ev[0] / eq[0], np.nan), "bb_weight": mass[0],
-            }
+        line = leaf_signature(tree, path)
+        m = measure_ranges(bb, sb, sum(leaf.bets), solution.stack - max(leaf.bets), solution.big_blind,
+                           random.Random(f"realization-classes-{seed}-{line}"), flops, iterations, samples, postflop,
+                           leaf_model)
+        out[line] = {"sb": m["ip"], "sb_weight": m["ip_weight"], "bb": m["oop"], "bb_weight": m["oop_weight"]}
     return out
 
 
