@@ -128,7 +128,7 @@ def test_gto_solves_heads_up_pots_at_a_full_table():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, 
         "postflop_iterations": 15, "flop_samples": 8}})
     s = hero.strategy
     checked = []
@@ -156,7 +156,7 @@ def test_gto_plays_the_six_handed_solution_preflop():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    params = {"strategy": "gto", "strategy_params": {"postflop_iterations": 10, "flop_samples": 6}}
+    params = {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, "postflop_iterations": 10, "flop_samples": 6}}
     agents = {k: create_agent("Experimental", f"h{k}", k, params) for k in range(6)}
     for hand in range(30):
         play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
@@ -172,7 +172,7 @@ def test_exploit_learns_and_locks_at_a_full_table():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {"multiway_pots": True, "ring": True, 
         "postflop_iterations": 10, "flop_samples": 6}})
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     for hand in range(60):

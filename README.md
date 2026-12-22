@@ -105,9 +105,14 @@ pokerlab/
     best_response.py exact best responses and exploitability
     games.py         Kuhn and Leduc poker (known solutions, used to verify the solver)
     ranges.py        1326-combo ranges and equity matrices
-    street.py        one street of heads-up betting, solved range vs range (vectorized CFR+)
+    street.py        one street of heads-up betting, solved range vs range (discounted CFR)
+    compiled.py      the solver's inner loops (numba)
+    lookahead.py     the turn solved together with the river
+    leafmodel.py     learned value of flop leaves (data/flop_leaf_model.npz)
     postflop.py      card-exact payoffs and solve_spot
     preflop.py       heads-up preflop over 169 classes (data/class_equity.json)
+    realization.py   calibrates preflop leaves against flop solves
+    ring.py          six-handed preflop (data/ring_100.npz)
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
   simulation/
@@ -312,13 +317,14 @@ is the yardstick throughout.
 |---|---|---|
 | CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
 | River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
-| Flop and turn spots | **approximate**: the street is solved exactly, later streets are valued at their raw equity (no further betting) | exploitability is exact for that simplified game only |
-| Turn lookahead (`solver/lookahead.py`, opt-in) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations) and moves value to the player in position. Head-to-head against the plain strategy: -10 +/- 50 bb/100 over 1,200 duplicate hands, at about ten times the cost of a turn solve, so it stays off |
+| Flop spots | **approximate**: the street is solved exactly, its end is valued by a small network (`solver/leafmodel.py`, **default**; `flop_model=false` restores raw equity) trained on 8,000 solved turn-and-river spots | on held-out spots it explains 39% of the squared error that raw equity leaves (RMSE 0.32 to 0.25 of the pot), with almost no bias by hand group. Exploitability is exact for the simplified game only |
+| Turn spots (`solver/lookahead.py`, **default**; `turn_lookahead=false` restores equity leaves) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations). Together with the flop model: **+35 +/- 16 bb/100** over the previous default (14,000 duplicate hands in two matches on fresh deals). Apart, over 4,000 hands each: +15 +/- 27 for the lookahead, +14 +/- 29 for the flop model |
 | Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
-| `GTOStrategy` | heads-up only; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
+| `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -354,22 +360,26 @@ baseline is the comparison to use (earlier versions of this README read the
 baseline the other way).
 
 **Variants and opponents.** Any strategy name takes parameters as
-`name?key=value&...`, e.g. `gto?turn_lookahead=true` or
+`name?key=value&...`, e.g. `gto?turn_lookahead=false` or
 `gto?postflop_iterations=200`. `bench` opponents can be `LBR` (best response
-to the strategy under test, playing the solved preflop), `LBR-call` (the same
+to the strategy under test, playing the solved preflop), `LBR-deep` (the same
+with a full best response over the solved tree instead of a greedy one),
+`LBR-call` (the same as `LBR`
 but calling or checking every hand preflop, which tests the preflop ranges
 the strategy assumes) or `strategy:<spec>` for self-play, e.g.
-`--strategies "gto?turn_lookahead=true" --villains strategy:gto`.
+`--strategies "gto?turn_lookahead=false" --villains strategy:gto`.
 
-**Speed.** With full preflop ranges and 100 iterations a solve takes about
-2.4 s on the flop, 2.6 s on the turn and 1.7 s on the river (one core; real
-ranges are narrower). The solver sweeps the tree level by level and values
-all terminals of a pass with one matrix product. A turn solve with lookahead
-costs about ten times a plain one. `GTOStrategy` averages roughly a second
-per heads-up hand; LBR roughly doubles that, since it re-solves the target's
-spots. Preflop solutions are solved once per process and cached.
+**Speed.** The solver's inner loops are compiled with numba (the first run
+compiles them, then they are cached). With full preflop ranges and 100
+iterations a solve takes about 0.6 s on the flop and on the turn and 0.1 s on
+the river with equity leaves (one core; real ranges are narrower). The two
+defaults cost more: the flop model makes a flop solve three to four times
+slower, and the turn with its river takes 4 to 5 s at full ranges. Use
+`gto?turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
+are solved once per process and cached.
 
-**Benchmark results** (`results/bench_long.json`): heads-up, 100bb, no rake,
+**Benchmark results** (`results/bench_long.json`), measured before the flop model, the
+turn lookahead and preflop exploitation: heads-up, 100bb, no rake,
 1,200 deals (2,400 hands) per match in duplicate, luck-adjusted, bb/100 for
 Hero with 95% intervals. MrBlue is the fitted profile of a Pluribus-game
 professional (see Real hand histories).
@@ -390,7 +400,9 @@ yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
 results below for a longer run). These numbers measure results against particular opponents, not
 exploitability; the local best response below measures the latter.
 
-**Exploitability: local best response** (`results/bench_lbr.json`): LBR
+**Exploitability: local best response** (`results/bench_lbr.json`), also measured
+before those changes. The two `exploit` rows are unreliable: LBR's shadow copy modeled the
+wrong player's tendencies, since fixed but not yet measured again. LBR
 knows the strategy (through a shadow copy) but not its cards, and bets,
 raises, calls or folds greedily against the strategy's actual range and fold
 frequencies, with extra sizes the strategy never solved (half pot, 1.25x
@@ -436,10 +448,27 @@ raw -44 +/- 114, winnings minus baseline +55 +/- 86. That points the same
 way as the self-play result, but the change between the two runs is not
 significant on its own.
 
-**Other experiments.** A third bet size (1.5x pot overbet,
+**Six-handed results** (100bb, no rake, duplicate, luck-adjusted). Against TAG,
+LAG, CallingStation, Balanced and LoosePassive, as the difference from
+`EquityStrategy` on the same deals:
+
+| strategy | difference, bb/100 | hands |
+|---|---|---|
+| solved preflop (`ring`), `EquityStrategy` postflop | +10 +/- 12 | 30,000 |
+| `EquityStrategy` preflop, solved heads-up pots (`multiway_pots`) | -14 +/- 17 | 9,000 |
+| both | -26 +/- 27 | 9,000 |
+
+With three seats of each at one table, solved preflop scored -5 +/- 8 against
+`EquityStrategy` (24,000 hands). Neither option has shown a gain, so both are
+off and `EquityStrategy` plays every table with more than two players. The
+postflop options in these runs were the old ones (equity leaves).
+
+**Other experiments.** Recalibrating the 100bb preflop model with twice the
+flops: two independent runs disagreed on 25-31% of hands, worth about
+3 bb/100 to a best response, as much as they differ from the stored one (about
+4), so the stored one stays. A third bet size (1.5x pot overbet,
 `gto?bets=[0.33,0.75,1.5]`): -6 +/- 93 against LBR and +19 +/- 43 head-to-head
 against the default over 1,200 hands each, so the default keeps two sizes.
-Turn lookahead: see the table above.
 
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
 interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
@@ -456,11 +485,11 @@ show whether it helps.
 
 **Not done, and why.** A full heads-up blueprint (solving the whole game
 ahead of time, as Libratus did) is far beyond pure Python; the re-solving
-approach here is what such bots do at the table, but without a blueprint the
-flop and turn leaves are equity estimates. Six-handed play has no
+approach here is what such bots do at the table, with a small learned model in
+place of a blueprint at the end of the flop. Six-handed play has no
 equilibrium guarantee at all and needs Pluribus-scale compute; the GTO and
-exploit strategies fall back to `EquityStrategy` when more than two players
-are in the hand.
+exploit strategies leave tables with more than two players to
+`EquityStrategy` unless the options above are on.
 
 ## Extending
 
@@ -545,6 +574,7 @@ is a compiled evaluator package (for example `phevaluator` or `eval7`) behind
 - No antes or straddles, and one board only (no run-it-twice). Imported hands
   with a straddle are kept, but their positions are labeled as if unstraddled.
 - Imported hand histories are replayed on one core (about 170 hands/s).
-- The solver strategies are heads-up only, use a small bet-size abstraction
-  (33% and 75% pot bets, pot-size raises, all-in), and value flop and turn
-  spots with equity at the end of the street. Exploitation is postflop only.
+- The solver strategies are heads-up only by default, use a small bet-size
+  abstraction (33% and 75% pot bets, pot-size raises, all-in; one size on the
+  river inside turn solves), and value the end of the flop with an approximate
+  model.

@@ -7,12 +7,14 @@ Sandholm 2013). Postflop it keeps both players' ranges (1326 combo weights),
 updates them with the solved strategy after every action (optionally with a
 probability floor for the opponent, ``villain_floor``), and re-solves the
 current street from the exact game state at each decision
-(``solver.postflop.solve_spot``): exact on the river, depth-limited (equity at
-the end of the street) on the flop and turn.
+(``solver.postflop.solve_spot``): exact on the river, together with the river on
+the turn (``turn_lookahead``), and on the flop with the end of the street valued
+by a learned model (``flop_model``).
 
-At a table with more players, pots that are heads-up when the flop comes are
-solved the same way (``multiway_pots``). Preflop there follows the six-handed
-solution (``solver.ring``, ``ring``), which also gives the ranges for the flop;
+At a table with more players ``EquityStrategy`` plays unless two options are
+turned on; both are off because neither has beaten it. ``multiway_pots`` solves
+pots that are heads-up when the flop comes. ``ring`` follows the six-handed
+solution preflop (``solver.ring``), which also gives the ranges for the flop;
 where the hand leaves that tree (limps, oversized raises) ranges are estimated
 from action and VPIP (``estimated_range``). Preflop spots outside the tree, pots
 with three or more players, and any hand where something goes wrong are left to
@@ -99,13 +101,13 @@ class GTOStrategy(Strategy):
         raises: tuple[float, ...] = (1.0,),
         max_raises: int = 3,
         villain_floor: float = 0.0,
-        turn_lookahead: bool = False,
+        turn_lookahead: bool = True,
         river_cards: int | None = None,
         measured_preflop: bool = True,
         lookahead_iterations: int = 50,
-        flop_model: bool = False,
-        multiway_pots: bool = True,
-        ring: bool = True,
+        flop_model: bool = True,
+        multiway_pots: bool = False,
+        ring: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
