@@ -338,3 +338,13 @@ def test_flop_solve_with_a_leaf_model_splits_the_pot_and_converges():
     assert np.isclose(sum(solver.expected_values()), 600.0, rtol=1e-6)
     assert solver.exploitability_pct() < 5
     assert abs(solver.expected_values()[0] - plain.expected_values()[0]) > 0.5
+
+
+def test_realization_interpolates_between_measured_depths():
+    from pokerlab.solver.preflop import measured_realization
+
+    low, mid, high = (measured_realization(s) for s in (100, 140, 200))
+    line = "raise:250,call"
+    a, m, b = (np.array(x[line]["bb"]) for x in (low, mid, high))
+    assert np.all(m >= np.minimum(a, b) - 1e-9) and np.all(m <= np.maximum(a, b) + 1e-9)
+    assert measured_realization(1000) is None

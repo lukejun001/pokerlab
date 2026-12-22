@@ -177,12 +177,28 @@ def _realization_data() -> dict:
     return json.loads(REALIZATION_PATH.read_text(encoding="utf-8")).get("stacks", {})
 
 
-def measured_realization(stack_bb: float) -> dict[str, float] | None:
-    """Per-line realization factors measured for this stack depth (``solver.realization``), if any."""
-    entry = _realization_data().get(str(round(stack_bb)))
-    if not entry:
+def measured_realization(stack_bb: float) -> dict[str, object] | None:
+    """Realization factors per line for this stack depth (``solver.realization``), if any.
+
+    Between two measured depths the per-class factors are interpolated in log stack; a line
+    only one of them has is taken from that one. Outside the measured range (beyond 10% of the
+    ends) there is no measurement and the constant model applies."""
+    data = _realization_data()
+    exact = data.get(str(round(stack_bb)))
+    if exact:
+        return dict(exact.get("classes") or exact["lines"])
+    depths = sorted(int(k) for k, v in data.items() if v.get("classes"))
+    if not depths or not 0.9 * depths[0] <= stack_bb <= 1.1 * depths[-1]:
         return None
-    return dict(entry.get("classes") or entry["lines"])  # per-class factors when measured
+    low = max((d for d in depths if d <= stack_bb), default=depths[0])
+    high = min((d for d in depths if d >= stack_bb), default=depths[-1])
+    a, b = data[str(low)]["classes"], data[str(high)]["classes"]
+    t = 0.0 if low == high else float(np.log(stack_bb / low) / np.log(high / low))
+    out: dict[str, object] = {**a, **b}
+    for line in a.keys() & b.keys():
+        out[line] = {side: ((1 - t) * np.array(a[line][side]) + t * np.array(b[line][side])).tolist()
+                     for side in ("sb", "bb")}
+    return out
 
 
 @dataclass
