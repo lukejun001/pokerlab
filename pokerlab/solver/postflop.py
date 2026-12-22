@@ -111,6 +111,8 @@ class ComboPayoffs:
 class SpotSolution:
     solver: StreetSolver
     combos: tuple[np.ndarray, np.ndarray]  # combo index of each solver hand, per player
+    board: tuple[int, ...] = ()
+    stacks: tuple[float, float] = (0.0, 0.0)  # most each player can put in on this street
 
     @property
     def tree(self) -> StreetTree:
@@ -176,4 +178,4 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     if locks:
         solver.locks.update(locks(solver, combos) if callable(locks) else locks)
     solver.iterate(iterations)
-    return SpotSolution(solver, (combos[0], combos[1]))
+    return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]))

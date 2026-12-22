@@ -1,5 +1,7 @@
 import random
 
+import numpy as np
+
 import pytest
 
 from pokerlab.agents import create_agent
@@ -89,3 +91,34 @@ def test_spec_lists_keep_bracketed_commas():
         "gto", "gto?bets=[0.33,0.75,1.5]", "strategy:gto"]
     with _pytest.raises(ValueError):
         parse_spec("gto?bets=[0.33")
+
+
+def test_tilt_matches_target_frequencies():
+    from pokerlab.strategies.exploit import tilt
+
+    rng = np.random.default_rng(0)
+    sigma = rng.dirichlet(np.ones(4), 50).T
+    weights = rng.random(50)
+    out = tilt(sigma, weights, [[0], [1], [2, 3]], [0.6, 0.3, 0.1])
+    totals = out @ weights / weights.sum()
+    assert np.allclose(out.sum(axis=0), 1)
+    assert np.allclose([totals[0], totals[1], totals[2] + totals[3]], [0.6, 0.3, 0.1], atol=0.01)
+
+
+def test_preflop_exploitation_opens_wider_against_a_folding_big_blind():
+    from pokerlab.history.profiles import PlayerProfile
+    from pokerlab.solver.preflop import CLASSES, class_combos, solve_preflop
+    from pokerlab.strategies.exploit import ExploitStrategy
+
+    strategy = ExploitStrategy(seed=1)
+    base = solve_preflop(100, iterations=400)
+    folder = PlayerProfile("x", hands=400, bb_vs_open=200, bb_calls=16, threebets=4)
+    locks = strategy._preflop_locks(base, folder, side=1)
+    exploit = solve_preflop(100, iterations=400, locks=locks)
+    combos = np.array([len(class_combos()[c]) for c in CLASSES])
+    opens = [i for i, a in enumerate(base.tree.nodes[0].actions) if a.startswith("raise")]
+
+    def open_rate(solution):
+        return float((solution.solver.average_strategy(0)[opens] @ combos).sum() / combos.sum())
+
+    assert open_rate(exploit) > open_rate(base) + 0.1

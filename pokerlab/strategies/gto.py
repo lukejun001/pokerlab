@@ -165,7 +165,7 @@ class GTOStrategy(Strategy):
         self.big_blind = obs.big_blind
         self.start_stack = {s: obs.stacks[s] + obs.bets[s] for s in seats}
         effective = min(self.start_stack.values()) / self.big_blind
-        self.preflop = preflop_solution(effective, self.preflop_iterations, self.realization, self.measured_preflop)
+        self.preflop = self._preflop(effective)
         self.scale = self.big_blind / TREE_BB  # engine chips per preflop-tree chip
         self.pf_node = 0
         self.pf_path: list[tuple[int, int]] = []
@@ -176,6 +176,9 @@ class GTOStrategy(Strategy):
         self.spot_node = 0
         self.spot_street: Street | None = None
         self.pending: tuple | None = None
+
+    def _preflop(self, stack_bb: float) -> PreflopSolution:
+        return preflop_solution(stack_bb, self.preflop_iterations, self.realization, self.measured_preflop)
 
     # --- decisions ---------------------------------------------------------------
 

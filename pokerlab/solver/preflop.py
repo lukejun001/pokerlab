@@ -214,13 +214,15 @@ class PreflopSolution:
 
 def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterations: int = 2000,
                   big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION,
-                  lines: dict[str, object] | None = None) -> PreflopSolution:
+                  lines: dict[str, object] | None = None,
+                  locks: dict[int, tuple[float, np.ndarray]] | None = None) -> PreflopSolution:
     """Solve heads-up preflop at ``stack_bb`` big blinds (chips = big blinds x ``big_blind``).
 
     ``oop_realization`` (see ``payoffs``) only affects pots that see a flop
     without an all-in; push/fold results do not depend on it. ``lines`` sets
     the factor per preflop line (``leaf_signature``), e.g. from
-    ``measured_realization``; lines not listed use ``oop_realization``."""
+    ``measured_realization``; lines not listed use ``oop_realization``.
+    ``locks`` partly fixes strategies at nodes (``StreetSolver.locks``)."""
     stack = stack_bb * big_blind
     sb = big_blind / 2
     tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
@@ -237,6 +239,7 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     else:
         pay = payoffs(oop_realization)
     solver = StreetSolver(tree, (ones, ones), pay)
+    solver.locks.update(locks or {})
     solver.iterate(iterations)
     return PreflopSolution(solver, big_blind, stack)
 
