@@ -132,6 +132,8 @@ class GTOStrategy(Strategy):
         self.multiway_pots = multiway_pots
         self.ring = ring
         self.fallback = EquityStrategy(seed=seed)
+        # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
+        self.preflop_range = None
         self.stats: Counter = Counter()
         self.last_error: str | None = None
         self._hand_id: int | None = None
@@ -247,7 +249,7 @@ class GTOStrategy(Strategy):
         line = self._ring_line(obs) if self.ring else None
         self.ranges = []
         for s in self.order:
-            solved = line.range(s) if line else None
+            solved = self.preflop_range(obs, s) if self.preflop_range else line.range(s) if line else None
             if solved is None:
                 self.ranges.append(estimated_range(obs, s))
             else:

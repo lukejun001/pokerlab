@@ -111,8 +111,12 @@ def test_strategy_plays_whole_hands_from_a_saved_blueprint(boards, tmp_path):
     path = tmp_path / "small.npz"
     trainer.save(path)
     hero = {"type": "Experimental", "id": "Hero", "params": {"strategy": "blueprint", "strategy_params": {"path": str(path)}}}
+    solved = dict(hero, id="Solver", params={"strategy": "blueprint", "strategy_params": {
+        "path": str(path), "search": True, "solver": {"postflop_iterations": 10, "turn_lookahead": False}}})
     config = SimulationConfig(name="t", hands=60, seed=1, players=6, starting_stack_bb=100, workers=1,
-                              lineup=[hero] + [{"type": x} for x in ("TAG", "LAG", "CallingStation", "Balanced", "Nit")])
-    counts = run_batch(config).diagnostics["Hero"]
+                              lineup=[hero, solved] + [{"type": x} for x in ("TAG", "LAG", "CallingStation", "Balanced")])
+    result = run_batch(config).diagnostics
+    assert result["Solver"]["solves"] > 0 and not result["Solver"].get("fallback_hands")
+    counts = result["Hero"]
     assert counts["blueprint preflop"] > 30
     assert not any("out of step" in k for k in counts), counts
