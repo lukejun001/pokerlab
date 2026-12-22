@@ -247,9 +247,11 @@ def _normalize(source, start, n_act, n, sigma):
 
 
 @njit(cache=True, fastmath=True)
-def forward(kind, player, child_start, n_act, children, row, p, sigma_p, sigma_o, reach_p, reach_o):
-    """Reach of both players at every node, given each node's action rows in ``sigma``."""
-    for i in range(len(kind)):
+def forward(kind, player, child_start, n_act, children, row, p, sigma_p, sigma_o, reach_p, reach_o, start=0, stop=-1):
+    """Reach of both players at every node, given each node's action rows in ``sigma``.
+
+    ``start``/``stop`` limit the sweep to one subtree (a block of ids, by the pre-order numbering)."""
+    for i in range(start, len(kind) if stop < 0 else stop):
         if kind[i] != DECISION_KIND:
             continue
         for a in range(n_act[i]):

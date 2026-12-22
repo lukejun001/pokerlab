@@ -203,6 +203,17 @@ def test_lookahead_with_a_check_only_river_equals_the_equity_leaf():
     assert np.allclose(base.expected_values(), deep.expected_values(), rtol=1e-5)
 
 
+def test_lookahead_action_values_average_to_the_node_value():
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    deep = LookaheadSolver(tree, reach, payoffs, combos, board, behind)
+    deep.iterate(20)
+    parts = np.stack([deep._values(child, 0, reach[1], False) for child in tree.nodes[0].children])
+    whole = deep._values(0, 0, reach[1], False)
+    assert np.allclose((deep.average_strategy(0) * parts).sum(axis=0), whole, rtol=1e-4, atol=1e-2)
+
+
 def test_lookahead_converges_and_changes_values():
     from pokerlab.solver.lookahead import LookaheadSolver
 

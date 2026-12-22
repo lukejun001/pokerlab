@@ -223,6 +223,12 @@ class FlatTree:
     def __len__(self) -> int:
         return len(self.kind)
 
+    def end(self, node: int) -> int:
+        """One past the last id of ``node``'s subtree."""
+        while self.n_act[node]:
+            node = self.children[self.start[node] + self.n_act[node] - 1]
+        return int(node) + 1
+
 
 class StreetSolver:
     """CFR+ over a ``StreetTree`` with hands as matrix columns.

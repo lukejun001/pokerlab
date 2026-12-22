@@ -140,7 +140,7 @@ class LookaheadSolver(StreetSolver):
         reach = np.zeros((len(f), len(self.ranges[o])))
         own = np.zeros((len(f), len(self.ranges[p])))
         reach[node_id] = reach_o  # everything outside this subtree keeps reach zero
-        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach)
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, node_id, self.flat.end(node_id))
         values = np.empty_like(own)
         self._mode = ck.BEST if best else ck.AVERAGE
         try:
