@@ -122,3 +122,31 @@ def test_preflop_exploitation_opens_wider_against_a_folding_big_blind():
         return float((solution.solver.average_strategy(0)[opens] @ combos).sum() / combos.sum())
 
     assert open_rate(exploit) > open_rate(base) + 0.1
+
+
+def test_gto_solves_heads_up_pots_at_a_full_table():
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {
+        "postflop_iterations": 15, "flop_samples": 8}})
+    s = hero.strategy
+    checked = []
+    original = s._street_state
+
+    def state(history, upto, obs):
+        out = original(history, upto, obs)
+        if upto == len(history):
+            checked.append(abs(out["pot"] + sum(out["bets"]) - obs.pot))
+            me = s.post_player[obs.seat]
+            checked.append(abs(out["behind"][me] - obs.stack))
+        return out
+
+    s._street_state = state
+    agents = {0: hero, **{k: create_agent("CallingStation" if k % 2 else "TAG", f"v{k}", k) for k in range(1, 6)}}
+    for hand in range(60):
+        play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
+                  game=game, rake_function=rake, deck_rng=random.Random(f"multi-{hand}"), hand_id=hand, strict=True)
+    assert s.stats["fallback_hands"] == 0, s.last_error
+    assert s.stats["multiway_solved_hands"] > 0
+    assert checked and max(checked) < 1e-6  # the rebuilt pot and stacks match the table
