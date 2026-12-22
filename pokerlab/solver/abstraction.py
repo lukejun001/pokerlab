@@ -181,14 +181,19 @@ def assign_boards(c1, c2, boards, edges, centres):
     return out
 
 
+@njit(cache=True)
+def _assign_river(c1, c2, board, buckets, out):
+    share = np.empty(len(c1), np.float32)
+    _shares(c1, c2, board, share)
+    for h in range(len(c1)):
+        out[h] = 255 if share[h] < 0 else river_bucket(share[h], buckets)
+
+
 @njit(cache=True, parallel=True)
 def river_boards(c1, c2, boards, buckets):
     out = np.empty((len(boards), len(c1)), np.uint8)
     for k in prange(len(boards)):
-        share = np.empty(len(c1), np.float32)
-        _shares(c1, c2, boards[k], share)
-        for h in range(len(c1)):
-            out[k, h] = 255 if share[h] < 0 else river_bucket(share[h], buckets)
+        _assign_river(c1, c2, boards[k], buckets, out[k])
     return out
 
 
@@ -251,13 +256,15 @@ def bucket_sizes() -> tuple[int, int, int, int]:
 
 @lru_cache(maxsize=512)
 def board_buckets(board: tuple[int, ...]) -> np.ndarray:
-    """Bucket of every combo on one board (255 where it collides)."""
+    """Bucket of every combo on one board (255 where it collides). Runs on one thread, unlike the batch versions."""
     if not board:
         return preflop_buckets()
-    cards = np.array([sorted(board)], dtype=np.int64)
+    cards, out = np.array(sorted(board), dtype=np.int64), np.empty(len(_CARD1), np.uint8)
     if len(board) == 5:
-        return river_boards(_CARD1, _CARD2, cards, RIVER_BUCKETS)[0]
-    return assign_boards(_CARD1, _CARD2, cards, EDGES, load_centres()[len(board)])[0]
+        _assign_river(_CARD1, _CARD2, cards, RIVER_BUCKETS, out)
+    else:
+        _assign(_CARD1, _CARD2, cards, EDGES, load_centres()[len(board)], out)
+    return out
 
 
 def main() -> None:
