@@ -351,7 +351,7 @@ def _play(seed, deals, player, street, live, paid, start, count, child, offsets,
 
 
 class Trainer:
-    def __init__(self, spec: GameSpec, boards: Boards, seed: int = 0) -> None:
+    def __init__(self, spec: GameSpec, boards: Boards | None, seed: int = 0) -> None:
         self.spec, self.boards, self.seed = spec, boards, seed
         self.tree = Tree.build(spec)
         self.buckets = ab.bucket_sizes()
@@ -412,6 +412,21 @@ class Trainer:
                             deals=self.deals, **{k: getattr(self.tree, k) for k in Tree.FIELDS})
 
 
+    def checkpoint(self, path: Path) -> None:
+        """Everything needed to go on training later. Written beside the old file first, so a crash keeps that one."""
+        temporary = path.with_suffix(".tmp.npz")
+        np.savez(temporary, regrets=self.regrets, sums=self.sums, batches=self.batches, deals=self.deals,
+                 spec=json.dumps(asdict(self.spec)))
+        temporary.replace(path)
+
+    def resume(self, path: Path) -> None:
+        with np.load(path) as f:
+            if str(f["spec"]) != json.dumps(asdict(self.spec)) or len(f["regrets"]) != self.entries:
+                raise ValueError(f"{path} was trained on a different game")
+            self.regrets, self.sums = f["regrets"], f["sums"]
+            self.batches, self.deals = int(f["batches"]), int(f["deals"])
+
+
 @njit(cache=True)
 def _pack(sums, offset, buckets, count, out):
     probs = np.empty(4, np.float32)
@@ -439,10 +454,20 @@ def main() -> None:
     parser.add_argument("--flops", type=int, default=1500)
     parser.add_argument("--runouts", type=int, default=20)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, help="keep the training state here and continue from it if it exists")
     args = parser.parse_args()
     t = time.time()
-    trainer = Trainer(GameSpec(max_players=args.max_players), Boards.sample(args.flops, args.runouts, seed=5))
+    trainer = Trainer(GameSpec(max_players=args.max_players), None)
+    if args.checkpoint and args.checkpoint.exists():
+        trainer.resume(args.checkpoint)
+    trainer.boards = Boards.sample(args.flops, args.runouts, seed=5 + trainer.batches)  # new boards every session
     print(f"{len(trainer.tree.player):,} nodes, {trainer.entries:,} entries, set up in {time.time() - t:.0f}s", flush=True)
+
+    def store() -> None:
+        trainer.save(args.out)
+        if args.checkpoint:
+            trainer.checkpoint(args.checkpoint)
+
     begin, saved = time.time(), time.time()
     while time.time() - begin < 60 * args.minutes:
         trainer.batch(args.batch, args.threads)
@@ -452,9 +477,9 @@ def main() -> None:
             print(f"{(time.time() - begin) / 60:.0f} min, {trainer.deals / 1e6:.0f}M deals, UTG fold/limp/raise "
                   f"{np.round(100 * combos @ opens / combos.sum(), 1)}", flush=True)
         if time.time() - saved > 1200:
-            trainer.save(args.out)
+            store()
             saved = time.time()
-    trainer.save(args.out)
+    store()
     print(f"saved {args.out} after {trainer.deals / 1e6:.0f}M deals", flush=True)
 
 

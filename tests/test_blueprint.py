@@ -76,6 +76,20 @@ def test_push_fold_matches_the_known_equilibrium(boards):
     assert share(jam) == pytest.approx(0.374, abs=0.03)
 
 
+def test_training_continues_from_a_checkpoint(boards, tmp_path):
+    spec = GameSpec(stack=10, seats=(4, 5), preflop_jam_only=True)
+    first = Trainer(spec, boards)
+    first.batch(1000, 1)
+    first.checkpoint(tmp_path / "state.npz")
+    second = Trainer(spec, boards)
+    second.resume(tmp_path / "state.npz")
+    for trainer in (first, second):
+        trainer.batch(1000, 1)
+    assert (first.regrets == second.regrets).all() and (first.sums == second.sums).all() and second.deals == 2000
+    with pytest.raises(ValueError, match="different game"):
+        Trainer(GameSpec(stack=12, seats=(4, 5), preflop_jam_only=True), boards).resume(tmp_path / "state.npz")
+
+
 def test_self_play_is_zero_sum_and_beats_random_play(boards):
     spec = GameSpec(seats=(3, 4, 5), limps=False)
     trainer = Trainer(spec, boards)
