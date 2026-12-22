@@ -17,7 +17,7 @@ from itertools import combinations
 import numpy as np
 
 from pokerlab.agents.preflop import hand_class
-from pokerlab.engine.cards import evaluate
+from pokerlab.solver import compiled as ck
 
 COMBOS: tuple[tuple[int, int], ...] = tuple(combinations(range(52), 2))
 NUM_COMBOS = len(COMBOS)  # 1326
@@ -60,13 +60,9 @@ def conflict_free(rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
 
 
 def _strengths(combos: np.ndarray, board: tuple[int, ...]) -> np.ndarray:
-    """Evaluator value per combo on a full five-card board (-1 if a card collides)."""
-    board_set = set(board)
-    out = np.empty(len(combos), dtype=np.int64)
-    for k, i in enumerate(combos):
-        a, b = COMBOS[i]
-        out[k] = -1 if a in board_set or b in board_set else evaluate((a, b, *board))
-    return out
+    """Hand value per combo on a full five-card board (-1 if a card collides)."""
+    combos = np.asarray(combos)
+    return ck.strengths(_CARD1[combos], _CARD2[combos], np.array([board], dtype=np.int64))[0]
 
 
 def runouts(board: tuple[int, ...], samples: int = 60, seed: int = 0) -> list[tuple[int, ...]]:
@@ -95,15 +91,14 @@ def equity_matrices(rows: np.ndarray, cols: np.ndarray, board: tuple[int, ...],
     twice_wins = np.zeros(valid.shape, dtype=np.int16 if len(extras) < 16000 else np.int32)
     live_r = np.empty((len(rows), len(extras)))
     live_c = np.empty((len(cols), len(extras)))
-    for k, extra in enumerate(extras):
-        s = _strengths(union, board + extra)
+    values = ck.strengths(_CARD1[union], _CARD2[union], np.array([tuple(board) + e for e in extras], dtype=np.int64))
+    for k, s in enumerate(values):
         ok = s >= 0
         rank = np.searchsorted(np.unique(s[ok]), s).astype(np.int16)
         # Hands that collide with the runout never count: -1 can beat nothing, 32000 be beaten by nothing.
-        rr = np.where(ok[ri], rank[ri], -1).astype(np.int16)[:, None]
-        rc = np.where(ok[ci], rank[ci], 32000).astype(np.int16)[None, :]
-        twice_wins += rr > rc
-        twice_wins += rr >= rc
+        rr = np.where(ok[ri], rank[ri], -1).astype(np.int16)
+        rc = np.where(ok[ci], rank[ci], 32000).astype(np.int16)
+        ck.add_wins(twice_wins, rr, rc)
         live_r[:, k], live_c[:, k] = ok[ri], ok[ci]
     counts = live_r @ live_c.T  # runouts in which both hands are live
     with np.errstate(invalid="ignore", divide="ignore"):

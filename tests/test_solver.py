@@ -260,3 +260,35 @@ def test_per_class_realization_model_and_calibration():
     assert len(model["sb"]) == len(model["bb"]) == len(CLASSES)
     solution = solve_preflop(30, iterations=150, lines=result["classes"])  # the factors plug back in
     assert np.isfinite(solution.solver.exploitability())
+
+
+# --- compiled kernels --------------------------------------------------------------
+
+def test_compiled_strengths_order_hands_like_the_engine_evaluator():
+    from pokerlab.engine.cards import evaluate
+    from pokerlab.solver.ranges import COMBOS, _strengths
+
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        board = tuple(int(c) for c in rng.choice(52, 5, replace=False))
+        fast = _strengths(np.arange(len(COMBOS)), board)
+        live = np.flatnonzero(fast >= 0)
+        assert all(fast[i] == -1 for i, c in enumerate(COMBOS) if set(c) & set(board))
+        slow = np.array([evaluate((*COMBOS[i], *board)) for i in live])
+        assert np.array_equal(np.unique(fast[live], return_inverse=True)[1], np.unique(slow, return_inverse=True)[1])
+
+
+def test_compiled_traversal_matches_the_recursive_reference():
+    tree, reach, payoffs, *_ = _turn_spot(size=60)
+    fast, slow = StreetSolver(tree, reach, payoffs), StreetSolver(tree, reach, payoffs)
+    lock = np.zeros((2, 60))
+    lock[1] = 1.0
+    node = next(i for i, n in enumerate(tree.nodes) if n.kind == "decision" and n.player == 1 and len(n.actions) == 2)
+    for s in (fast, slow):
+        s.locks[node] = (0.4, lock)
+    slow._traverse = lambda p: slow._cfr(0, p, slow.ranges[p], slow.ranges[1 - p])
+    fast.iterate(5)
+    slow.iterate(5)
+    for i in fast.regrets:
+        assert np.allclose(fast.regrets[i], slow.regrets[i], atol=1e-2)
+        assert np.allclose(fast.average_strategy(i), slow.average_strategy(i), atol=1e-3)
