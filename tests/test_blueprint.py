@@ -1,0 +1,88 @@
+import numpy as np
+import pytest
+
+from pokerlab.solver import abstraction as ab
+from pokerlab.solver.blueprint import CALL, FOLD, FOLDED_OUT, RAISE, SHOWDOWN, Boards, GameSpec, Trainer, Tree
+from pokerlab.solver.compiled import strengths
+from pokerlab.solver.ranges import COMBOS, combo_index
+
+
+@pytest.fixture(scope="module")
+def boards():
+    return Boards.sample(100, 20, seed=3)
+
+
+def test_buckets_order_hands_and_mark_dead_cards():
+    board = (45, 21, 2)  # Kd 7d 2h (rank * 4 + suit)
+    buckets = ab.board_buckets(board)
+    hand = lambda a, b: int(buckets[combo_index((a, b))])
+    assert hand(45, 0) == 255
+    top_set, top_pair, air = hand(44, 46), hand(47, 50), hand(4, 15)
+    assert top_set > top_pair > air
+    river = ab.board_buckets(board + (13, 38))
+    assert river[river < 255].max() == ab.RIVER_BUCKETS - 1
+
+
+def test_shares_match_the_full_evaluator():
+    rng = np.random.default_rng(1)
+    c1, c2 = np.array(COMBOS).T
+    for k in range(60):
+        deck = rng.permutation(52) if k % 2 else np.concatenate([rng.permutation(13) * 4, rng.permutation(52)])
+        board = np.array(list(dict.fromkeys(deck.tolist()))[:5] if k % 4 else [40, 44, 48, deck[-1] | 1, 3], np.int64)
+        if len(set(board.tolist())) < 5:
+            continue
+        out = np.empty(1326, np.float32)
+        ab._shares(c1, c2, board, out)
+        value = strengths(c1, c2, board[None])[0]
+        live = value[value >= 0]
+        expected = [((live < v).sum() + (live <= v).sum()) / (2 * len(live)) if v >= 0 else -1 for v in value]
+        assert np.allclose(out, expected, atol=1e-6)
+
+
+def test_tree_is_consistent():
+    tree = Tree.build(GameSpec())
+    for i in np.random.default_rng(0).choice(len(tree.player), 5000, replace=False):
+        paid = tree.paid[i]
+        assert paid.max() <= 100
+        if tree.player[i] < 0:
+            alive = bin(tree.live[i]).count("1")
+            assert (alive == 1) == (tree.player[i] == FOLDED_OUT)
+            if tree.player[i] == SHOWDOWN:  # everyone left has put in the same
+                assert len({float(paid[q]) for q in range(6) if tree.live[i] >> q & 1}) == 1
+            continue
+        p = tree.player[i]
+        assert tree.live[i] >> p & 1
+        for k in range(tree.start[i], tree.start[i] + tree.count[i]):
+            child, action = tree.child[k], tree.action[k]
+            others = [q for q in range(6) if q != p]
+            assert (tree.paid[child][others] == paid[others]).all()
+            assert tree.paid[child][p] == pytest.approx(tree.to[k])
+            assert (tree.live[child] >> p & 1) == (action != FOLD)
+            if action == CALL:
+                assert tree.to[k] == pytest.approx(paid.max())
+            if action == RAISE:
+                assert tree.to[k] > paid.max()
+
+
+def test_push_fold_matches_the_known_equilibrium(boards):
+    """Heads-up at 10 big blinds the small blind jams about 58% of hands and is called by about 37%."""
+    trainer = Trainer(GameSpec(stack=10, seats=(4, 5), preflop_jam_only=True), boards)
+    for _ in range(30):
+        trainer.batch(100_000, 4)
+    combos = np.bincount(ab.preflop_buckets())
+    share = lambda node: combos @ trainer.strategy(node)[:, 1] / combos.sum()
+    jam = trainer.tree.child[trainer.tree.start[0] + 1]
+    assert share(0) == pytest.approx(0.583, abs=0.03)
+    assert share(jam) == pytest.approx(0.374, abs=0.03)
+
+
+def test_self_play_is_zero_sum_and_beats_random_play(boards):
+    spec = GameSpec(seats=(3, 4, 5), limps=False)
+    trainer = Trainer(spec, boards)
+    random = np.ones(trainer.entries, np.float32)
+    for _ in range(10):
+        trainer.batch(100_000, 4)
+    mean, _ = trainer.play([trainer.sums] * 6, 50_000, 4)
+    assert mean.sum() == pytest.approx(0, abs=1e-3)
+    mean, error = trainer.play([random] * 3 + [trainer.sums] + [random] * 2, 100_000, 4)
+    assert mean[3] - error[3] > 1

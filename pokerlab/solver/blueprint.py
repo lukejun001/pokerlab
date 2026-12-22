@@ -1,0 +1,455 @@
+"""Six-handed blueprint: a coarse strategy for the whole hand, learned by self-play.
+
+This is the first half of the recipe behind Pluribus (Brown & Sandholm,
+"Superhuman AI for multiplayer poker", 2019): Monte Carlo CFR on a simplified
+game, all streets and all six players together, so preflop play accounts for
+how hands really do later. Two simplifications make it fit on a desktop:
+
+* few bet sizes, equal stacks, and a cap on how many players see a flop;
+* similar hands share a strategy (``solver.abstraction``), and only the current
+  street's group is remembered.
+
+Training is external-sampling MCCFR: each iteration deals one hand, one player
+tries every action, everyone else plays one sampled action. Iterations are
+weighted linearly by discounting after every batch. With more than two players
+this has no equilibrium guarantee.
+
+Threads share the regret tables without locks; the rare lost update is noise.
+
+Train with ``python -m pokerlab.solver.blueprint --minutes 60 --out FILE``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+from numba import njit
+
+from pokerlab.solver import abstraction as ab
+from pokerlab.solver.compiled import _score7
+from pokerlab.solver.ranges import _CARD1, _CARD2
+
+N = 6  # UTG HJ CO BTN SB BB
+POSTFLOP_ORDER = (4, 5, 0, 1, 2, 3)
+FOLD, CALL, RAISE = 0, 1, 2  # CALL includes checking
+FOLDED_OUT, SHOWDOWN = -1, -2  # ``player`` of terminal nodes
+ALL_IN = 1000.0  # a bet size meaning the whole stack
+
+
+@dataclass(frozen=True)
+class Sizes:
+    """Bets and raises as fractions of the pot, and the most bets and raises on one street."""
+
+    bets: tuple[float, ...]
+    raises: tuple[float, ...]
+    limit: int
+
+
+@dataclass(frozen=True)
+class GameSpec:
+    stack: float = 100.0
+    max_players: int = 3  # who may put money in preflop
+    limps: bool = True  # one open limp, plus the small blind completing
+    seats: tuple[int, ...] = (0, 1, 2, 3, 4, 5)  # the others have folded
+    preflop_jam_only: bool = False  # push/fold game, for testing
+    heads_up: tuple[Sizes, ...] = (Sizes((0.33, 0.75), (1.0,), 2), Sizes((0.75,), (ALL_IN,), 2),
+                                   Sizes((0.75, ALL_IN), (ALL_IN,), 2))
+    multiway: tuple[Sizes, ...] = (Sizes((0.5,), (1.0,), 2), Sizes((0.75,), (ALL_IN,), 2),
+                                   Sizes((0.75,), (ALL_IN,), 2))
+    commit: float = 0.67  # postflop, a bet above this share of the stack behind is all-in
+
+
+class Tree:
+    """Flat betting tree. ``paid[i, p]`` is what seat ``p`` has put in at node ``i``, in big blinds."""
+
+    FIELDS = ("player", "street", "live", "paid", "start", "count", "child", "action", "to")
+
+    def __init__(self, **arrays) -> None:
+        for name in self.FIELDS:
+            setattr(self, name, arrays[name])
+
+    @classmethod
+    def build(cls, spec: GameSpec) -> Tree:
+        player, street, live_, paid, count = [], [], [], [], []
+        edges: list[list[tuple[int, float, int]]] = []
+        stack = spec.stack
+
+        def new(p, st, live, bets) -> int:
+            player.append(p)
+            street.append(st)
+            live_.append(sum(1 << q for q in live))
+            paid.append(bets)
+            edges.append([])
+            return len(player) - 1
+
+        def preflop(start, live, bets, raises, acted, involved) -> int:
+            p = next((q for q in ((start + k) % N for k in range(N)) if q in live and q not in acted), None)
+            level = max(bets)
+            if len(live) == 1:
+                return new(FOLDED_OUT, 0, live, bets)
+            if p is None:
+                if level >= stack:
+                    return new(SHOWDOWN, 0, live, bets)
+                return postflop(1, 0, tuple(q for q in POSTFLOP_ORDER if q in live), bets, level, 0, frozenset())
+            me = new(p, 0, live, bets)
+            put = lambda v: bets[:p] + (v,) + bets[p + 1:]
+            nxt, joined = (p + 1) % N, involved | {p}
+            if level > bets[p]:
+                edges[me].append((FOLD, bets[p], preflop(nxt, live - {p}, bets, raises, acted, involved)))
+            room = len(joined) <= spec.max_players
+            if raises == 0:
+                can_call = p == 5 or (spec.limps and room and (not involved or p == 4))
+            else:
+                can_call = room and (raises == 1 or p in involved)
+            if spec.preflop_jam_only and raises == 0 and p != 5:
+                can_call = False
+            if can_call:
+                edges[me].append((CALL, level, preflop(nxt, live, put(level), raises, acted | {p}, joined)))
+            if level < stack and raises < 4:
+                callers = sum(bets[q] == level for q in involved)
+                if raises == 0:
+                    to = (3.0 if p >= 4 else 2.5) + len(involved)
+                elif raises == 1:
+                    to = level * (4 if p >= 4 else 3) + max(0, callers - 1) * level
+                else:
+                    to = level * 2.3
+                if raises >= 3 or to > 0.45 * stack or spec.preflop_jam_only:
+                    to = stack
+                edges[me].append((RAISE, to, preflop(nxt, live, put(to), raises + 1, frozenset({p}), joined)))
+            return me
+
+        def postflop(st, start, order, bets, base, raises, acted) -> int:
+            """``base``: what each live player had put in before this street."""
+            level = max(bets[q] for q in order)
+            if len(order) == 1:
+                return new(FOLDED_OUT, st, order, bets)
+            n = len(order)
+            k = next((j for j in ((start + i) % n for i in range(n)) if order[j] not in acted), None)
+            if k is None:
+                if st == 3 or level >= stack:
+                    return new(SHOWDOWN, st, order, bets)
+                return postflop(st + 1, 0, order, bets, level, 0, frozenset())
+            p = order[k]
+            me = new(p, st, order, bets)
+            put = lambda v: bets[:p] + (v,) + bets[p + 1:]
+            if level > bets[p]:
+                rest = order[:k] + order[k + 1:]
+                edges[me].append((FOLD, bets[p], postflop(st, k % len(rest), rest, bets, base, raises, acted)))
+            edges[me].append((CALL, level, postflop(st, (k + 1) % n, order, put(level), base, raises, acted | {p})))
+            sizes = (spec.heads_up if n == 2 else spec.multiway)[st - 1]
+            if level < stack and raises < sizes.limit:
+                seen = set()
+                pot = sum(bets) + level - bets[p]
+                for f in sizes.bets if level == base else sizes.raises:
+                    to = round(level + f * pot, 2)
+                    if to - base > spec.commit * (stack - base):
+                        to = stack
+                    if to not in seen:
+                        seen.add(to)
+                        child = postflop(st, (k + 1) % n, order, put(to), base, raises + 1, frozenset({p}))
+                        edges[me].append((RAISE, to, child))
+            return me
+
+        blinds = tuple({4: 0.5, 5: 1.0}.get(q, 0.0) for q in range(N))
+        preflop(0, frozenset(spec.seats), blinds, 0, frozenset(), frozenset())
+        count = np.array([len(e) for e in edges], np.int32)
+        flat = [x for e in edges for x in e]
+        return cls(
+            player=np.array(player, np.int8), street=np.array(street, np.int8), live=np.array(live_, np.uint8),
+            paid=np.array(paid, np.float32), start=np.concatenate([[0], np.cumsum(count)[:-1]]).astype(np.int64),
+            count=count, child=np.array([x[2] for x in flat], np.int32),
+            action=np.array([x[0] for x in flat], np.int8), to=np.array([x[1] for x in flat], np.float32))
+
+    def offsets(self, buckets: tuple[int, int, int, int]) -> tuple[np.ndarray, int]:
+        """First table entry of every node; entries run over buckets, then actions."""
+        size = np.array(buckets)[self.street] * self.count
+        ends = np.cumsum(size, dtype=np.int64)
+        return ends - size, int(ends[-1])
+
+
+# --- dealing ------------------------------------------------------------------------
+
+
+@dataclass
+class Boards:
+    """A pool of full boards with every combo's bucket on each street."""
+
+    cards: np.ndarray  # (boards, 5)
+    flop: np.ndarray  # flop of each board, an index into ``flop_buckets``
+    flop_buckets: np.ndarray
+    turn_buckets: np.ndarray
+    river_buckets: np.ndarray
+
+    @classmethod
+    def sample(cls, flops: int, runouts: int, seed: int = 0) -> Boards:
+        rng = np.random.default_rng(seed)
+        centres = ab.load_centres()
+        cards = np.empty((flops, runouts, 5), np.int64)
+        for f in range(flops):
+            deck = rng.permutation(52)
+            cards[f, :, :3] = np.sort(deck[:3])
+            for r in range(runouts):
+                cards[f, r, 3:] = rng.choice(deck[3:], 2, replace=False)
+        cards = cards.reshape(-1, 5)
+        return cls(cards, np.repeat(np.arange(flops), runouts),
+                   ab.assign_boards(_CARD1, _CARD2, cards[::runouts, :3].copy(), ab.EDGES, centres[3]),
+                   ab.assign_boards(_CARD1, _CARD2, cards[:, :4].copy(), ab.EDGES, centres[4]),
+                   ab.river_boards(_CARD1, _CARD2, cards, ab.RIVER_BUCKETS))
+
+
+@njit(cache=True, nogil=True)
+def _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength):
+    """One random deal: every player's bucket on every street and strength at showdown."""
+    k = np.random.randint(len(cards))
+    used = np.zeros(52, np.bool_)
+    for c in cards[k]:
+        used[c] = True
+    counts, suits, suit_counts = np.zeros(13, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64)
+    for p in range(N):
+        while True:
+            a = np.random.randint(52)
+            if not used[a]:
+                used[a] = True
+                break
+        while True:
+            b = np.random.randint(52)
+            if not used[b]:
+                used[b] = True
+                break
+        if a > b:
+            a, b = b, a
+        h = a * (103 - a) // 2 + b - a - 1  # index in itertools.combinations(range(52), 2)
+        bucket[0, p], bucket[1, p] = pre_b[h], flop_b[flop[k], h]
+        bucket[2, p], bucket[3, p] = turn_b[k, h], river_b[k, h]
+        counts[:] = 0
+        suits[:] = 0
+        suit_counts[:] = 0
+        for i in range(7):
+            c = cards[k, i] if i < 5 else (a if i == 5 else b)
+            counts[c >> 2] += 1
+            suits[c & 3] |= 1 << (c >> 2)
+            suit_counts[c & 3] += 1
+        strength[p] = _score7(counts, suits, suit_counts)
+
+
+# --- training -----------------------------------------------------------------------
+
+
+@njit(cache=True, nogil=True)
+def _payoff(player, live, paid, strength, p):
+    pot = np.float32(0)
+    for q in range(N):
+        pot += paid[q]
+    if player == FOLDED_OUT:
+        return pot - paid[p]
+    best, winners = np.int64(-1), 0
+    for q in range(N):
+        if (live >> q) & 1:
+            if strength[q] > best:
+                best, winners = strength[q], 1
+            elif strength[q] == best:
+                winners += 1
+    return np.float32((pot / winners if strength[p] == best else 0.0) - paid[p])
+
+
+@njit(cache=True, nogil=True)
+def _match(table, at, n, probs):
+    """Probabilities in proportion to the positive entries (uniform if there are none)."""
+    total = np.float32(0)
+    for a in range(n):
+        x = table[at + a]
+        probs[a] = x if x > 0 else np.float32(0)
+        total += probs[a]
+    for a in range(n):
+        probs[a] = probs[a] / total if total > 0 else np.float32(1.0) / np.float32(n)
+
+
+@njit(nogil=True)
+def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength):
+    """Value of node ``i`` for ``p``, who tries every action; the others sample from their strategy."""
+    if not (live[i] >> p) & 1:
+        return -paid[i, p]
+    q = player[i]
+    if q < 0:
+        return _payoff(q, live[i], paid[i], strength, p)
+    n = count[i]
+    at = offset[i] + np.int64(bucket[street[i], q]) * n
+    probs = np.empty(4, np.float32)
+    _match(regrets, at, n, probs)
+    if q == p:
+        values = np.empty(4, np.float32)
+        mean = np.float32(0)
+        for a in range(n):
+            values[a] = _walk(child[start[i] + a], p, player, street, live, paid, start, count, child, offset,
+                              regrets, sums, bucket, strength)
+            mean += probs[a] * values[a]
+        for a in range(n):
+            regrets[at + a] += values[a] - mean
+        return mean
+    x, chosen = np.random.random(), n - 1
+    for a in range(n):
+        sums[at + a] += probs[a]
+    for a in range(n):
+        x -= probs[a]
+        if x < 0:
+            chosen = a
+            break
+    return _walk(child[start[i] + chosen], p, player, street, live, paid, start, count, child, offset, regrets,
+                 sums, bucket, strength)
+
+
+@njit(nogil=True)
+def _train(seed, deals, seats, player, street, live, paid, start, count, child, offset, regrets, sums,
+           cards, flop, pre_b, flop_b, turn_b, river_b):
+    np.random.seed(seed)
+    bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
+    for _ in range(deals):
+        _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength)
+        for p in seats:
+            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength)
+
+
+@njit(cache=True, nogil=True)
+def _play(seed, deals, player, street, live, paid, start, count, child, offsets, tables, cards, flop,
+          pre_b, flop_b, turn_b, river_b):
+    """Average result per deal of each seat when seat ``p`` plays ``tables[p]`` (sampled actions), and its spread."""
+    np.random.seed(seed)
+    bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
+    total, square = np.zeros(N), np.zeros(N)
+    probs = np.empty(4, np.float32)
+    for _ in range(deals):
+        _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength)
+        i = 0
+        while player[i] >= 0:
+            q, n = player[i], count[i]
+            _match(tables[q], offsets[i] + np.int64(bucket[street[i], q]) * n, n, probs)
+            x, chosen = np.random.random(), n - 1
+            for a in range(n):
+                x -= probs[a]
+                if x < 0:
+                    chosen = a
+                    break
+            i = child[start[i] + chosen]
+        for p in range(N):
+            v = _payoff(player[i], live[i], paid[i], strength, p) if (live[i] >> p) & 1 else -paid[i, p]
+            total[p] += v
+            square[p] += v * v
+    return total, square
+
+
+class Trainer:
+    def __init__(self, spec: GameSpec, boards: Boards, seed: int = 0) -> None:
+        self.spec, self.boards, self.seed = spec, boards, seed
+        self.tree = Tree.build(spec)
+        self.buckets = ab.bucket_sizes()
+        self.offset, self.entries = self.tree.offsets(self.buckets)
+        self.regrets = np.zeros(self.entries, np.float32)
+        self.sums = np.zeros(self.entries, np.float32)
+        self.batches = self.deals = 0
+
+    def _tree(self) -> tuple:
+        t = self.tree
+        return t.player, t.street, t.live, t.paid, t.start, t.count, t.child
+
+    def _cards(self) -> tuple:
+        b = self.boards
+        return b.cards, b.flop, ab.preflop_buckets(), b.flop_buckets, b.turn_buckets, b.river_buckets
+
+    def batch(self, deals: int, threads: int) -> None:
+        """``deals`` deals, then the discount that makes later batches count linearly more."""
+        self.batches += 1
+        seats = np.array(self.spec.seats, np.int64)
+        share = deals // threads
+
+        def work(k):
+            _train(self.seed * 1_000_003 + self.batches * 1009 + k, share, seats, *self._tree(), self.offset,
+                   self.regrets, self.sums, *self._cards())
+
+        with ThreadPoolExecutor(threads) as pool:
+            list(pool.map(work, range(threads)))
+        self.deals += share * threads
+        keep = np.float32(self.batches / (self.batches + 1))
+        self.regrets *= keep
+        self.sums *= keep
+
+    def play(self, tables: list[np.ndarray], deals: int, threads: int, seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
+        """Mean result of each seat in big blinds a deal and its 95% error, seat ``p`` playing ``tables[p]``."""
+        share = deals // threads
+        stacked = tuple(tables)
+
+        def work(k):
+            return _play(seed * 7919 + k, share, *self._tree(), self.offset, stacked, *self._cards())
+
+        with ThreadPoolExecutor(threads) as pool:
+            parts = list(pool.map(work, range(threads)))
+        n = share * threads
+        mean = sum(x[0] for x in parts) / n
+        return mean, 1.96 * np.sqrt(np.maximum(sum(x[1] for x in parts) / n - mean ** 2, 0) / n)
+
+    def strategy(self, node: int) -> np.ndarray:
+        """Average strategy at a node, ``(buckets, actions)``."""
+        return average(self.sums, self.offset[node], self.buckets[self.tree.street[node]], self.tree.count[node])
+
+    def save(self, path: Path) -> None:
+        """The average strategy, one byte per probability."""
+        out = np.empty(self.entries, np.uint8)
+        _pack(self.sums, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, probs=out, spec=json.dumps(asdict(self.spec)), buckets=np.array(self.buckets),
+                            deals=self.deals, **{k: getattr(self.tree, k) for k in Tree.FIELDS})
+
+
+@njit(cache=True)
+def _pack(sums, offset, buckets, count, out):
+    probs = np.empty(4, np.float32)
+    for i in range(len(offset)):
+        n = count[i]
+        for b in range(buckets[i] if n else 0):
+            at = offset[i] + b * n
+            _match(sums, at, n, probs)
+            for a in range(n):
+                out[at + a] = int(probs[a] * 255 + 0.5)
+
+
+def average(table: np.ndarray, at: int, buckets: int, actions: int) -> np.ndarray:
+    x = table[at:at + buckets * actions].reshape(buckets, actions).astype(float)
+    total = x.sum(axis=1, keepdims=True)
+    return np.where(total > 0, x / np.maximum(total, 1e-12), 1.0 / actions)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train a six-handed blueprint by self-play.")
+    parser.add_argument("--minutes", type=float, default=60)
+    parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--max-players", type=int, default=3)
+    parser.add_argument("--batch", type=int, default=2_000_000)
+    parser.add_argument("--flops", type=int, default=1500)
+    parser.add_argument("--runouts", type=int, default=20)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    t = time.time()
+    trainer = Trainer(GameSpec(max_players=args.max_players), Boards.sample(args.flops, args.runouts, seed=5))
+    print(f"{len(trainer.tree.player):,} nodes, {trainer.entries:,} entries, set up in {time.time() - t:.0f}s", flush=True)
+    begin, saved = time.time(), time.time()
+    while time.time() - begin < 60 * args.minutes:
+        trainer.batch(args.batch, args.threads)
+        if trainer.batches % 10 == 1:
+            opens = trainer.strategy(0) @ np.eye(trainer.tree.count[0])
+            combos = np.bincount(ab.preflop_buckets())
+            print(f"{(time.time() - begin) / 60:.0f} min, {trainer.deals / 1e6:.0f}M deals, UTG fold/limp/raise "
+                  f"{np.round(100 * combos @ opens / combos.sum(), 1)}", flush=True)
+        if time.time() - saved > 1200:
+            trainer.save(args.out)
+            saved = time.time()
+    trainer.save(args.out)
+    print(f"saved {args.out} after {trainer.deals / 1e6:.0f}M deals", flush=True)
+
+
+if __name__ == "__main__":
+    main()
