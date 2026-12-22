@@ -201,6 +201,26 @@ def showdown_kernel(order_p, rank_p, c1p, c2p, order_o, rank_o, c1o, c2o, w, mas
             out[h, t] -= half * (total[t] - cards[a, t] - cards[b, t])
 
 
+@njit(cache=True)
+def gather(reach, ids, out):
+    """Rows ``ids`` of ``reach`` as the columns of ``out``."""
+    for h in range(out.shape[0]):
+        for t in range(len(ids)):
+            out[h, t] = reach[ids[t], h]
+
+
+@njit(cache=True, fastmath=True)
+def settle(values, ids, cols, won, lost, equity, mass):
+    """``values[ids[t]] = won[t] * equity[:, t] + lost[t] * mass[:, cols[t]]`` (no equity term if it is empty)."""
+    showdown = equity.shape[1] > 0
+    for h in range(values.shape[1]):
+        for t in range(len(ids)):
+            x = lost[t] * mass[h, cols[t]]
+            if showdown:
+                x += won[t] * equity[h, t]
+            values[ids[t], h] = x
+
+
 # --- tree sweeps ----------------------------------------------------------------
 
 @njit(cache=True, fastmath=True)

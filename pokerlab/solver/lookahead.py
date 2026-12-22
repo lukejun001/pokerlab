@@ -109,21 +109,16 @@ class LookaheadSolver(StreetSolver):
 
     # --- training ---------------------------------------------------------------
 
-    def _terminals(self, ids, p, reach_o, reach_p=None):
-        plain = [k for k, i in enumerate(ids) if i not in self.subtrees]
-        deep = [k for k, i in enumerate(ids) if i in self.subtrees]
-        out = np.empty((len(ids), len(self.ranges[p])))
-        if plain:
-            out[plain] = super()._terminals([ids[k] for k in plain], p, reach_o)
-        if deep:
-            out[deep] = self._river_pass(p, reach_o[self.leaves], reach_p[self.leaves], ck.TRAIN)
-        return out
+    def _terminals(self, p, reach_o, reach_p, values, skip=()):
+        super()._terminals(p, reach_o, reach_p, values, skip=self.subtrees)
+        if self.leaves:
+            values[self.leaves] = self._river_pass(p, reach_o[self.leaves], reach_p[self.leaves], self._mode)
 
-    def _river_pass(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray | None, mode: int) -> np.ndarray:
+    _mode = ck.TRAIN
+
+    def _river_pass(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray, mode: int) -> np.ndarray:
         """Values of all turn leaves for ``p`` (rows as in ``self.leaves``): one sweep through every river."""
         o, sub, r = 1 - p, self.sub, self.river
-        if reach_p is None:
-            reach_p = np.zeros((len(reach_o), len(self.ranges[p])))
         values = ck.river_pass(
             *sub.links, sub.folder, sub.pots, sub.bets[:, p].copy(), sub.roots, self._sub_terms, self._sub_shows, p, mode,
             float(self.iterations), r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
@@ -147,12 +142,11 @@ class LookaheadSolver(StreetSolver):
         reach[node_id] = reach_o  # everything outside this subtree keeps reach zero
         ck.forward(*f.links, p, sigma[p], sigma[o], own, reach)
         values = np.empty_like(own)
-        ids = self._terminal_ids
-        plain = [i for i in ids if i not in self.subtrees]
-        if plain:
-            values[plain] = super()._terminals(plain, p, reach)
-        if self.leaves:
-            values[self.leaves] = self._river_pass(p, reach[self.leaves], None, ck.BEST if best else ck.AVERAGE)
+        self._mode = ck.BEST if best else ck.AVERAGE
+        try:
+            self._terminals(p, reach, own, values)
+        finally:
+            self._mode = ck.TRAIN
         ck.backward(*f.links, p, sigma[p], values, self._regrets[p], self._sums[p], own, 0.0,
                     ck.BEST if best else ck.AVERAGE)
         return values[node_id]

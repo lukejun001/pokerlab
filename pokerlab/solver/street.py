@@ -244,7 +244,11 @@ class StreetSolver:
         self.regrets = self._views(self._regrets)
         self.strategy_sum = self._views(self._sums)
         self._current = self._views(self._sigma)
-        self._terminal_ids = [i for i, node in enumerate(tree.nodes) if node.kind != DECISION]
+        self._terminal_ids = np.flatnonzero(self.flat.kind != ck.DECISION_KIND)
+        # Buffers reused by every pass (fresh pages cost more than the arithmetic).
+        self._reach = tuple(np.zeros((len(self.flat), k)) for k in n)
+        self._values_buffer = tuple(np.zeros((len(self.flat), k)) for k in n)
+        self._terminal_plans: dict = {}
         self.locks: dict[int, tuple[float, np.ndarray]] = {}  # node -> (weight, strategy)
         self.iterations = 0
 
@@ -333,34 +337,46 @@ class StreetSolver:
         valued together, and a backward sweep propagates values and updates
         regrets. Same arithmetic as the recursive ``_cfr`` (tested).
         """
-        o, f, nodes = 1 - p, self.flat, len(self.flat)
-        reach_p = np.empty((nodes, len(self.ranges[p])))
-        reach_o = np.empty((nodes, len(self.ranges[o])))
+        o, f = 1 - p, self.flat
+        reach_p, reach_o, values = self._reach[p], self._reach[o], self._values_buffer[p]
         reach_p[0], reach_o[0] = self.ranges[p], self.ranges[o]
         ck.forward(*f.links, p, self._sigma[p], self._sigma[o], reach_p, reach_o)
-        values = np.empty_like(reach_p)
-        values[self._terminal_ids] = self._terminals(self._terminal_ids, p, reach_o, reach_p)
+        self._terminals(p, reach_o, reach_p, values)
         ck.backward(*f.links, p, self._sigma[p], values, self._regrets[p], self._sums[p], reach_p,
                     float(self.iterations), ck.TRAIN)
 
-    def _terminals(self, ids: list[int], p: int, reach_o, reach_p=None) -> np.ndarray:
-        """``_terminal`` for many nodes at once: ``(len(ids), hands)``."""
-        nodes, f = self.tree.nodes, self.flat
-        reach = np.ascontiguousarray(reach_o[ids].T)
+    def _terminal_plan(self, p: int, skip=()) -> tuple:
+        """Fixed bookkeeping for ``_terminals``: node ids, folds with their payoffs, leaves grouped by equity."""
+        key = (p, bool(skip))
+        if key not in self._terminal_plans:
+            f = self.flat
+            ids = np.array([i for i in self._terminal_ids if i not in skip], dtype=np.int64)
+            folds = np.flatnonzero(f.kind[ids] == ck.FOLD_KIND)
+            at = ids[folds]
+            paid = np.where(f.folder[at] == p, 0.0, f.pots[at]) - f.bets[at, p]
+            groups: dict = {}
+            for k, i in enumerate(ids):
+                if f.kind[i] == ck.LEAF_KIND:
+                    groups.setdefault(self._leaf_key(i), []).append(k)
+            leaves = [(g, np.array(cols), ids[cols], f.pots[ids[cols]], -f.bets[ids[cols], p])
+                      for g, cols in groups.items()]
+            self._terminal_plans[key] = (ids, folds, at, paid, leaves)
+        return self._terminal_plans[key]
+
+    def _terminals(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray | None, values: np.ndarray,
+                   skip=()) -> None:
+        """``_terminal`` for every terminal (except ``skip``) at once, written into ``values``."""
+        ids, folds, fold_ids, paid, leaves = self._terminal_plan(p, skip)
+        if not len(ids):
+            return
+        reach = np.empty((reach_o.shape[1], len(ids)))
+        ck.gather(reach_o, ids, reach)
         mass = self.payoffs.mass(p, reach)
-        out = np.empty((mass.shape[1], mass.shape[0]))
-        groups: dict = {}
-        for k, i in enumerate(ids):
-            node = nodes[i]
-            if node.kind == LEAF:
-                groups.setdefault(self._leaf_key(i), []).append(k)
-            else:
-                out[k] = (-f.bets[i, p] if node.player == p else f.pots[i] - f.bets[i, p]) * mass[:, k]
-        for key, cols in groups.items():
-            equity = self._leaf_equity(key, p, np.ascontiguousarray(reach[:, cols]))
-            at = [ids[k] for k in cols]
-            out[cols] = (f.pots[at] * equity - f.bets[at, p] * mass[:, cols]).T
-        return out
+        if len(folds):
+            ck.settle(values, fold_ids, folds, paid, paid, np.empty((0, 0)), mass)
+        for key, cols, at, pots, lost in leaves:
+            part = reach if len(cols) == len(ids) else reach[:, cols]
+            ck.settle(values, at, cols, pots, lost, np.ascontiguousarray(self._leaf_equity(key, p, part)), mass)
 
     def _cfr(self, node_id: int, p: int, reach_p: np.ndarray, reach_o: np.ndarray) -> np.ndarray:
         """Recursive reference for ``_traverse``, kept for the tests."""
