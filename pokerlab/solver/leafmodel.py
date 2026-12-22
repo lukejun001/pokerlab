@@ -203,7 +203,7 @@ def sample_spot(rng: random.Random, max_hands: int = 160):
         r[spot.combos[q]] = reach[q]
         full.append(r)
     deep = solve_spot((*flop, turn), tuple(full), pot, (0.0, 0.0), (left, left), 0, Sizing(raises=(1.0,), max_raises=2),
-                      100.0, iterations=60, min_weight=1e-3, lookahead=True)
+                      100.0, iterations=40, min_weight=1e-3, lookahead=True)
     rows = []
     for q in (0, 1):
         s = deep.solver

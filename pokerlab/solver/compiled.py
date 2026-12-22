@@ -269,8 +269,9 @@ def forward(kind, player, child_start, n_act, children, row, p, sigma_p, sigma_o
 
 @njit(cache=True, fastmath=True)
 def backward(kind, player, child_start, n_act, children, row, p, sigma_p, values, regrets, sums, reach_p,
-             weight, mode):
-    """Values from the terminals up; in ``TRAIN`` mode also the CFR+ regret and average updates."""
+             weight, discount, mode):
+    """Values from the terminals up; in ``TRAIN`` mode also the regret update (old regrets times
+    ``discount``, floored at zero) and the average-strategy update (this iteration times ``weight``)."""
     n = values.shape[1]
     for i in range(len(kind) - 1, -1, -1):
         if kind[i] != DECISION_KIND:
@@ -301,7 +302,7 @@ def backward(kind, player, child_start, n_act, children, row, p, sigma_p, values
                 c = children[child_start[i] + a]
                 r = row[i] + a
                 for h in range(n):
-                    x = regrets[r, h] + values[c, h] - values[i, h]
+                    x = discount * regrets[r, h] + values[c, h] - values[i, h]
                     regrets[r, h] = x if x > 0 else regrets.dtype.type(0)
                     sums[r, h] += weight * reach_p[i, h] * sigma_p[r, h]
 
@@ -318,7 +319,7 @@ def match_all(kind, player, n_act, row, p, regrets, sigma):
 
 @njit(cache=True, fastmath=True)
 def _river_card(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
-                weight, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
+                weight, discount, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
                 regrets_p, regrets_o, sums_p, sums_o, work, out):
     """One river card: all subtrees at once, hands listed weakest to strongest (``live_*`` map to turn hands)."""
     n_p, n_o, nodes = len(live_p), len(live_o), len(kind)
@@ -376,7 +377,7 @@ def _river_card(kind, player, child_start, n_act, children, row, folder, pots, b
         for t in range(n_show, t_n):
             values[term[t], h] = lose[t] * mass[h, t]
     backward(kind, player, child_start, n_act, children, row, p, sigma_p, values, regrets_p, sums_p, rp,
-             dtype.type(weight), mode)
+             dtype.type(weight), dtype.type(discount), mode)
     for l in range(len(roots)):
         for h in range(n_p):
             out[l, live_p[h]] += values[roots[l], h]
@@ -389,7 +390,7 @@ def _work_size(nodes, rows_p, rows_o, terms, n_p, n_o):
 
 @njit(cache=True)
 def river_pass(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
-               weight, count_p, count_o, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
+               weight, discount, count_p, count_o, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
                regrets_p, regrets_o, sums_p, sums_o):
     """Turn-leaf values for ``p`` summed over river cards, ``(leaves, turn hands)``."""
     out = np.zeros((len(roots), reach_p.shape[1]), np.float64)
@@ -398,7 +399,7 @@ def river_pass(kind, player, child_start, n_act, children, row, folder, pots, be
     for k in range(len(count_p)):
         a, b = count_p[k], count_o[k]
         _river_card(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p,
-                    mode, weight, live_p[k, :a], live_o[k, :b], rank_p[k, :a], rank_o[k, :b], c1p[k, :a], c2p[k, :a],
+                    mode, weight, discount, live_p[k, :a], live_o[k, :b], rank_p[k, :a], rank_o[k, :b], c1p[k, :a], c2p[k, :a],
                     c1o[k, :b], c2o[k, :b], same[k, :a], reach_p, reach_o, regrets_p[k], regrets_o[k], sums_p[k],
                     sums_o[k], work, out)
     return out

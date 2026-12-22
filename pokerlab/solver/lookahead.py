@@ -72,7 +72,7 @@ class RiverCards:
 
 
 class LookaheadSolver(BulkSolver):
-    """CFR+ over a turn tree whose leaves continue into river subtrees for all river cards."""
+    """CFR over a turn tree whose leaves continue into river subtrees for all river cards."""
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
                  board: tuple[int, ...], stacks: tuple[float, float], river_sizing: Sizing = RIVER_SIZING,
@@ -119,7 +119,7 @@ class LookaheadSolver(BulkSolver):
         o, sub, r = 1 - p, self.sub, self.river
         values = ck.river_pass(
             *sub.links, sub.folder, sub.pots, sub.bets[:, p].copy(), sub.roots, self._sub_terms, self._sub_shows, p, mode,
-            float(self.iterations), r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
+            *self._schedule(), r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
             r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p, reach_o, self._sub_regrets[p], self._sub_regrets[o],
             self._sub_sums[p], self._sub_sums[o])
         turn_bets = self.flat.bets[self.leaves, p]

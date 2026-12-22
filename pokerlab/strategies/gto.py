@@ -26,6 +26,7 @@ from pokerlab.agents.heuristics import all_in, check_or_call
 from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import ActionRecord, Observation, Street
+from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
                                      solve_preflop)
@@ -74,6 +75,8 @@ class GTOStrategy(Strategy):
         turn_lookahead: bool = False,
         river_cards: int | None = None,
         measured_preflop: bool = True,
+        lookahead_iterations: int = 50,
+        flop_model: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -88,6 +91,11 @@ class GTOStrategy(Strategy):
         # Turn solves play the river out (solver.lookahead) instead of assuming a check-down.
         self.turn_lookahead = turn_lookahead
         self.river_cards = river_cards
+        self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
+        # Flop leaves valued by the learned model (solver.leafmodel) instead of equity.
+        self.leaf_model = default_model() if flop_model else None
+        if flop_model and self.leaf_model is None:
+            raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
         self.measured_preflop = measured_preflop
         self.fallback = EquityStrategy(seed=seed)
@@ -149,7 +157,7 @@ class GTOStrategy(Strategy):
         self._broken = False
         seats = sorted(obs.seat_positions)
         self.me = obs.seat if seat is None else seat
-        self.villain = next(s for s in seats if s != obs.seat)
+        self.villain = next(s for s in seats if s != self.me)
         self.button = obs.button_seat
         self.bb_seat = next(s for s in seats if s != self.button)
         self.pre_player = {self.button: 0, self.bb_seat: 1}  # preflop tree: small blind (button) first
@@ -407,12 +415,13 @@ class GTOStrategy(Strategy):
         }
 
     def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None) -> SpotSolution:
+        deep = self.turn_lookahead and len(board) == 4
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
-            iterations=self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
+            iterations=self.lookahead_iterations if deep else self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
             locks=locks if locks is not None else self._locks(to_act),
-            lookahead=self.turn_lookahead, river_cards=self.river_cards,
+            lookahead=deep, river_cards=self.river_cards, leaf_model=self.leaf_model,
         )
 
     def _locks(self, to_act: int):
