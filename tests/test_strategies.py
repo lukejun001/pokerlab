@@ -1,5 +1,7 @@
 import random
 
+import numpy as np
+
 import pytest
 
 from pokerlab.agents import create_agent
@@ -89,3 +91,96 @@ def test_spec_lists_keep_bracketed_commas():
         "gto", "gto?bets=[0.33,0.75,1.5]", "strategy:gto"]
     with _pytest.raises(ValueError):
         parse_spec("gto?bets=[0.33")
+
+
+def test_tilt_matches_target_frequencies():
+    from pokerlab.strategies.exploit import tilt
+
+    rng = np.random.default_rng(0)
+    sigma = rng.dirichlet(np.ones(4), 50).T
+    weights = rng.random(50)
+    out = tilt(sigma, weights, [[0], [1], [2, 3]], [0.6, 0.3, 0.1])
+    totals = out @ weights / weights.sum()
+    assert np.allclose(out.sum(axis=0), 1)
+    assert np.allclose([totals[0], totals[1], totals[2] + totals[3]], [0.6, 0.3, 0.1], atol=0.01)
+
+
+def test_preflop_exploitation_opens_wider_against_a_folding_big_blind():
+    from pokerlab.history.profiles import PlayerProfile
+    from pokerlab.solver.preflop import CLASSES, class_combos, solve_preflop
+    from pokerlab.strategies.exploit import ExploitStrategy
+
+    strategy = ExploitStrategy(seed=1)
+    base = solve_preflop(100, iterations=400)
+    folder = PlayerProfile("x", hands=400, bb_vs_open=200, bb_calls=16, threebets=4)
+    locks = strategy._preflop_locks(base, folder, side=1)
+    exploit = solve_preflop(100, iterations=400, locks=locks)
+    combos = np.array([len(class_combos()[c]) for c in CLASSES])
+    opens = [i for i, a in enumerate(base.tree.nodes[0].actions) if a.startswith("raise")]
+
+    def open_rate(solution):
+        return float((solution.solver.average_strategy(0)[opens] @ combos).sum() / combos.sum())
+
+    assert open_rate(exploit) > open_rate(base) + 0.1
+
+
+def test_gto_solves_heads_up_pots_at_a_full_table():
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, 
+        "postflop_iterations": 15, "flop_samples": 8}})
+    s = hero.strategy
+    checked = []
+    original = s._street_state
+
+    def state(history, upto, obs):
+        out = original(history, upto, obs)
+        if upto == len(history):
+            checked.append(abs(out["pot"] + sum(out["bets"]) - obs.pot))
+            me = s.post_player[obs.seat]
+            checked.append(abs(out["behind"][me] - obs.stack))
+        return out
+
+    s._street_state = state
+    agents = {0: hero, **{k: create_agent("CallingStation" if k % 2 else "TAG", f"v{k}", k) for k in range(1, 6)}}
+    for hand in range(60):
+        play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
+                  game=game, rake_function=rake, deck_rng=random.Random(f"multi-{hand}"), hand_id=hand, strict=True)
+    assert s.stats["fallback_hands"] == 0, s.last_error
+    assert s.stats["multiway_solved_hands"] > 0
+    assert checked and max(checked) < 1e-6  # the rebuilt pot and stacks match the table
+
+
+def test_gto_plays_the_six_handed_solution_preflop():
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    params = {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, "postflop_iterations": 10, "flop_samples": 6}}
+    agents = {k: create_agent("Experimental", f"h{k}", k, params) for k in range(6)}
+    for hand in range(30):
+        play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
+                  game=game, rake_function=rake, deck_rng=random.Random(f"ring-{hand}"), hand_id=hand, strict=True)
+    stats = [a.strategy.stats for a in agents.values()]
+    assert all(s["fallback_hands"] == 0 for s in stats), [a.strategy.last_error for a in agents.values()]
+    ring, other = sum(s["ring_decisions"] for s in stats), sum(s["multiway_fallback"] for s in stats)
+    assert ring > 5 * other  # among players of the solution, hands stay in its tree
+    assert sum(s["ring_ranges"] for s in stats) > 0
+
+
+def test_exploit_learns_and_locks_at_a_full_table():
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {"multiway_pots": True, "ring": True, 
+        "postflop_iterations": 10, "flop_samples": 6}})
+    agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
+    for hand in range(60):
+        result = play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6,
+                           stacks=dict.fromkeys(range(6), 5000), game=game, rake_function=rake,
+                           deck_rng=random.Random(f"ex-{hand}"), hand_id=hand, strict=True)
+        hero.observe_hand(result.public_record())
+    s = hero.strategy
+    assert s.stats["fallback_hands"] == 0, s.last_error
+    assert s.model.players["seat1"].hands == 60
+    assert s.stats["multiway_solved_hands"] > 0 and s.stats["locked_solves"] > 0

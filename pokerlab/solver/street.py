@@ -6,7 +6,7 @@ folds or the end of the street ("leaf"), valued with an equity matrix: exact
 showdown equity on the river, or equity averaged over runouts before it (a
 depth-limited approximation that assumes no further betting).
 
-``StreetSolver`` runs CFR+ with every node's strategy held as a matrix over
+``StreetSolver`` runs discounted CFR with every node's strategy held as a matrix over
 hands (rows = actions, columns = hands), so one traversal updates all hands
 at once. The same code serves postflop (hands = combos, payoffs from
 ``solver.postflop.ComboPayoffs``) and preflop (hands = 169 classes,
@@ -22,6 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from pokerlab.solver import compiled as ck
 
 FOLD, LEAF, DECISION = "fold", "leaf", "decision"
 
@@ -184,8 +186,52 @@ class MatrixPayoffs:
         return (self.ev if all_in else self.leaf_ev)[p] @ reach_o
 
 
+class FlatTree:
+    """A tree (or several, side by side) as arrays for ``solver.compiled``.
+
+    ``row[i]`` is node ``i``'s first action row in its player's strategy matrix
+    (all of a player's action rows stacked, hands as columns).
+    """
+
+    def __init__(self, trees: list[StreetTree]) -> None:
+        kinds = {DECISION: ck.DECISION_KIND, FOLD: ck.FOLD_KIND, LEAF: ck.LEAF_KIND}
+        kind, player, start, n_act, children, row, folder, pots, bets, roots = ([] for _ in range(10))
+        rows = [0, 0]
+        for tree in trees:
+            base = len(kind)
+            roots.append(base)
+            for node in tree.nodes:
+                kind.append(kinds[node.kind])
+                decision = node.kind == DECISION
+                player.append(node.player if decision else -1)
+                folder.append(node.player if node.kind == FOLD else -1)
+                start.append(len(children))
+                n_act.append(len(node.children))
+                children.extend(base + c for c in node.children)
+                row.append(rows[node.player] if decision else -1)
+                if decision:
+                    rows[node.player] += len(node.children)
+                pots.append(tree.pot + node.bets[0] + node.bets[1])
+                bets.append(node.bets)
+        ints = lambda v: np.array(v, dtype=np.int64)
+        self.kind, self.player, self.start, self.n_act = ints(kind), ints(player), ints(start), ints(n_act)
+        self.children, self.row, self.folder, self.roots = ints(children), ints(row), ints(folder), ints(roots)
+        self.pots, self.bets = np.array(pots, float), np.array(bets, float)
+        self.rows = tuple(rows)
+        self.links = (self.kind, self.player, self.start, self.n_act, self.children, self.row)
+
+    def __len__(self) -> int:
+        return len(self.kind)
+
+    def end(self, node: int) -> int:
+        """One past the last id of ``node``'s subtree."""
+        while self.n_act[node]:
+            node = self.children[self.start[node] + self.n_act[node] - 1]
+        return int(node) + 1
+
+
 class StreetSolver:
-    """CFR+ over a ``StreetTree`` with hands as matrix columns.
+    """CFR over a ``StreetTree`` with hands as matrix columns.
 
     ``payoffs`` provides ``mass`` and ``equity`` (``MatrixPayoffs``, or
     ``ComboPayoffs`` from ``solver.postflop`` for card-exact combo ranges).
@@ -196,15 +242,25 @@ class StreetSolver:
         self.ranges = (np.asarray(ranges[0], float), np.asarray(ranges[1], float))
         self.payoffs = payoffs
         n = (len(self.ranges[0]), len(self.ranges[1]))
-        self.regrets: dict[int, np.ndarray] = {}
-        self.strategy_sum: dict[int, np.ndarray] = {}
-        for i, node in enumerate(tree.nodes):
-            if node.kind == DECISION:
-                shape = (len(node.actions), n[node.player])
-                self.regrets[i] = np.zeros(shape)
-                self.strategy_sum[i] = np.zeros(shape)
+        # One matrix per player holds all its action rows; the dicts are views into it by node.
+        self.flat = FlatTree([tree])
+        self._regrets = tuple(np.zeros((self.flat.rows[p], n[p])) for p in (0, 1))
+        self._sums = tuple(np.zeros_like(r) for r in self._regrets)
+        self._sigma = tuple(np.zeros_like(r) for r in self._regrets)
+        self.regrets = self._views(self._regrets)
+        self.strategy_sum = self._views(self._sums)
+        self._current = self._views(self._sigma)
+        self._terminal_ids = np.flatnonzero(self.flat.kind != ck.DECISION_KIND)
+        # Buffers reused by every pass (fresh pages cost more than the arithmetic).
+        self._reach = tuple(np.zeros((len(self.flat), k)) for k in n)
+        self._values_buffer = tuple(np.zeros((len(self.flat), k)) for k in n)
+        self._terminal_plans: dict = {}
         self.locks: dict[int, tuple[float, np.ndarray]] = {}  # node -> (weight, strategy)
         self.iterations = 0
+
+    def _views(self, flat: tuple[np.ndarray, np.ndarray]) -> dict[int, np.ndarray]:
+        return {i: flat[node.player][self.flat.row[i]:self.flat.row[i] + len(node.actions)]
+                for i, node in enumerate(self.tree.nodes) if node.kind == DECISION}
 
     # --- strategies ----------------------------------------------------------
 
@@ -261,85 +317,87 @@ class StreetSolver:
             return self.payoffs.equity(p, reach_o, False)
         return self.payoffs.leaf_equity(key[1], p, reach_o)
 
-    # --- CFR+ ------------------------------------------------------------------
+    # --- CFR ---------------------------------------------------------------------
+
+    def _schedule(self) -> tuple[float, float]:
+        """``(average weight, regret discount)`` of this iteration.
+
+        Discounted CFR (Brown & Sandholm 2019) with regrets floored at zero: old
+        regrets shrink by ``k^1.5 / (k^1.5 + 1)`` and iteration ``t`` enters the
+        average with weight ``t^3``. After 100 iterations typical spots are about
+        three times less exploitable than with plain CFR+ (weight ``t``, no discount).
+        """
+        t = self.iterations
+        past = (t - 1) ** 1.5
+        return float(t) ** 3, past / (past + 1)
 
     def iterate(self, n: int = 1) -> None:
         for _ in range(n):
             self.iterations += 1
             for p in (0, 1):
-                self._current = {i: self._locked(i, self._regret_matching(r)) if self.tree.nodes[i].player != p
-                                 else self._regret_matching(r) for i, r in self.regrets.items()}
+                self._update_current(p)
                 self._traverse(p)
 
+    def _update_current(self, p: int) -> None:
+        """Current strategies for ``p``'s pass: regret matching, plus locks on the opponent's nodes."""
+        f = self.flat
+        for q in (0, 1):
+            ck.match_all(f.kind, f.player, f.n_act, f.row, q, self._regrets[q], self._sigma[q])
+        for node in self.locks:
+            if self.tree.nodes[node].player != p:
+                self._current[node][:] = self._locked(node, self._current[node])
+
     def _traverse(self, p: int) -> None:
-        """One CFR+ pass for player ``p``, level by level instead of recursively.
+        """One CFR pass for player ``p``, compiled and level by level instead of recursive.
 
         Node ids are in pre-order (parents before children), so one forward
         sweep gives every node's reach probabilities, all terminals are then
-        valued together (one matrix product instead of one per terminal), and a
-        backward sweep propagates values and updates regrets. Same arithmetic
-        as the recursive ``_cfr``.
+        valued together, and a backward sweep propagates values and updates
+        regrets. Same arithmetic as the recursive ``_cfr`` (tested).
         """
-        nodes = self.tree.nodes
-        reach_p: list = [None] * len(nodes)
-        reach_o: list = [None] * len(nodes)
-        reach_p[0], reach_o[0] = self.ranges[p], self.ranges[1 - p]
-        terminals = []
-        for i, node in enumerate(nodes):
-            if node.kind != DECISION:
-                terminals.append(i)
-                continue
-            sigma = self._current[i]
-            for a, child in enumerate(node.children):
-                if node.player == p:
-                    reach_p[child], reach_o[child] = reach_p[i] * sigma[a], reach_o[i]
-                else:
-                    reach_p[child], reach_o[child] = reach_p[i], reach_o[i] * sigma[a]
-        values = self._terminals(terminals, p, reach_o, reach_p)
-        self._backward(p, values, reach_p)
+        o, f = 1 - p, self.flat
+        reach_p, reach_o, values = self._reach[p], self._reach[o], self._values_buffer[p]
+        reach_p[0], reach_o[0] = self.ranges[p], self.ranges[o]
+        ck.forward(*f.links, p, self._sigma[p], self._sigma[o], reach_p, reach_o)
+        self._terminals(p, reach_o, reach_p, values)
+        ck.backward(*f.links, p, self._sigma[p], values, self._regrets[p], self._sums[p], reach_p,
+                    *self._schedule(), ck.TRAIN)
 
-    def _backward(self, p: int, values: dict, reach_p: list) -> None:
-        nodes = self.tree.nodes
-        for i in range(len(nodes) - 1, -1, -1):
-            node = nodes[i]
-            if node.kind != DECISION:
-                continue
-            children = np.stack([values[c] for c in node.children])
-            if node.player != p:
-                values[i] = children.sum(axis=0)
-                continue
-            sigma = self._current[i]
-            value = (sigma * children).sum(axis=0)
-            regrets = self.regrets[i]
-            regrets += children - value
-            np.maximum(regrets, 0.0, out=regrets)
-            self.strategy_sum[i] += self.iterations * reach_p[i] * sigma
-            values[i] = value
+    def _terminal_plan(self, p: int, skip=()) -> tuple:
+        """Fixed bookkeeping for ``_terminals``: node ids, folds with their payoffs, leaves grouped by equity."""
+        key = (p, bool(skip))
+        if key not in self._terminal_plans:
+            f = self.flat
+            ids = np.array([i for i in self._terminal_ids if i not in skip], dtype=np.int64)
+            folds = np.flatnonzero(f.kind[ids] == ck.FOLD_KIND)
+            at = ids[folds]
+            paid = np.where(f.folder[at] == p, 0.0, f.pots[at]) - f.bets[at, p]
+            groups: dict = {}
+            for k, i in enumerate(ids):
+                if f.kind[i] == ck.LEAF_KIND:
+                    groups.setdefault(self._leaf_key(i), []).append(k)
+            leaves = [(g, np.array(cols), ids[cols], f.pots[ids[cols]], -f.bets[ids[cols], p])
+                      for g, cols in groups.items()]
+            self._terminal_plans[key] = (ids, folds, at, paid, leaves)
+        return self._terminal_plans[key]
 
-    def _terminals(self, ids: list[int], p: int, reach_o, reach_p=None) -> dict[int, np.ndarray]:
-        """``_terminal`` for many nodes at once (columns of one reach matrix)."""
-        nodes = self.tree.nodes
-        reach = np.stack([reach_o[i] for i in ids], axis=1)
+    def _terminals(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray | None, values: np.ndarray,
+                   skip=()) -> None:
+        """``_terminal`` for every terminal (except ``skip``) at once, written into ``values``."""
+        ids, folds, fold_ids, paid, leaves = self._terminal_plan(p, skip)
+        if not len(ids):
+            return
+        reach = np.empty((reach_o.shape[1], len(ids)))
+        ck.gather(reach_o, ids, reach)
         mass = self.payoffs.mass(p, reach)
-        out: dict[int, np.ndarray] = {}
-        groups: dict = {}
-        for k, i in enumerate(ids):
-            if nodes[i].kind == LEAF:
-                groups.setdefault(self._leaf_key(i), []).append(k)
-        for key, cols in groups.items():
-            equity = self._leaf_equity(key, p, reach[:, cols])
-            for c, k in enumerate(cols):
-                b = nodes[ids[k]].bets
-                out[ids[k]] = (self.tree.pot + b[0] + b[1]) * equity[:, c] - b[p] * mass[:, k]
-        for k, i in enumerate(ids):
-            node = nodes[i]
-            if node.kind == FOLD:
-                b = node.bets
-                won = -b[p] if node.player == p else self.tree.pot + b[0] + b[1] - b[p]
-                out[i] = won * mass[:, k]
-        return out
+        if len(folds):
+            ck.settle(values, fold_ids, folds, paid, paid, np.empty((0, 0)), mass)
+        for key, cols, at, pots, lost in leaves:
+            part = reach if len(cols) == len(ids) else reach[:, cols]
+            ck.settle(values, at, cols, pots, lost, np.ascontiguousarray(self._leaf_equity(key, p, part)), mass)
 
     def _cfr(self, node_id: int, p: int, reach_p: np.ndarray, reach_o: np.ndarray) -> np.ndarray:
+        """Recursive reference for ``_traverse``, kept for the tests."""
         node = self.tree.nodes[node_id]
         if node.kind != DECISION:
             return self._terminal(node, p, reach_o)
@@ -352,10 +410,10 @@ class StreetSolver:
         values = np.stack([self._cfr(child, p, reach_p * sigma[a], reach_o)
                            for a, child in enumerate(node.children)])
         value = (sigma * values).sum(axis=0)
+        weight, discount = self._schedule()
         regrets = self.regrets[node_id]
-        regrets += values - value
-        np.maximum(regrets, 0.0, out=regrets)
-        self.strategy_sum[node_id] += self.iterations * reach_p * sigma
+        np.maximum(discount * regrets + values - value, 0.0, out=regrets)
+        self.strategy_sum[node_id] += weight * reach_p * sigma
         return value
 
     # --- evaluation --------------------------------------------------------------
@@ -399,3 +457,33 @@ class StreetSolver:
     def exploitability_pct(self) -> float:
         root = self.tree.nodes[0]
         return 100 * self.exploitability() / (self.tree.pot + root.bets[0] + root.bets[1])
+
+
+class BulkSolver(StreetSolver):
+    """A street solver that also evaluates in whole-tree sweeps, for leaves that are valued
+    together (river subtrees, value models) and may need both players' reach."""
+
+    _mode = ck.TRAIN
+
+    def _values(self, node_id: int, p: int, reach_o: np.ndarray, best: bool) -> np.ndarray:
+        f, o = self.flat, 1 - p
+        sigma = [np.empty_like(s) for s in self._sigma]
+        for i, node in enumerate(self.tree.nodes):
+            if node.kind == DECISION:
+                sigma[node.player][f.row[i]:f.row[i] + len(node.actions)] = self.average_strategy(i)
+        own = np.zeros((len(f), len(self.ranges[p])))
+        reach = np.zeros((len(f), len(self.ranges[o])))
+        own[0], reach[0] = self.ranges[p], self.ranges[o]
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach)
+        reach[:] = 0  # only the subtree matters: the opponent arrives at ``node_id`` with ``reach_o``
+        reach[node_id] = reach_o
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, node_id, f.end(node_id))
+        values = np.empty_like(own)
+        self._mode = ck.BEST if best else ck.AVERAGE
+        try:
+            self._terminals(p, reach, own, values)
+        finally:
+            self._mode = ck.TRAIN
+        ck.backward(*f.links, p, sigma[p], values, self._regrets[p], self._sums[p], own, 0.0, 1.0,
+                    ck.BEST if best else ck.AVERAGE)
+        return values[node_id]

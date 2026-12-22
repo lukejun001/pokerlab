@@ -42,6 +42,20 @@ class BatchResult:
 _BLAS_THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
+def worker_pool(workers: int):
+    """Spawned process pool with one BLAS thread per worker: the solver's matrix products are small, and
+    a thread pool in every worker oversubscribes the CPU. Workers read these variables when numpy loads."""
+    threads = {var: os.environ.get(var) for var in _BLAS_THREAD_VARS}
+    for var in _BLAS_THREAD_VARS:
+        os.environ.setdefault(var, "1")
+    try:
+        return mp.get_context("spawn").Pool(workers)
+    finally:
+        for var, value in threads.items():
+            if value is None:
+                os.environ.pop(var, None)
+
+
 def chunk_plan(hands: int, chunk_size: int) -> list[tuple[int, int, int]]:
     """``(chunk_index, first_hand, hand_count)`` for every chunk."""
     return [(i, start, min(chunk_size, hands - start)) for i, start in enumerate(range(0, hands, chunk_size))]
@@ -95,18 +109,7 @@ def run_batch(config: SimulationConfig, progress: bool = True, log_dir: str | Pa
         for job in jobs:
             absorb(_job(job))
     else:
-        # One BLAS thread per worker: the solver's matrix products are small, and a thread pool in
-        # every worker oversubscribes the CPU. Spawned workers read these when numpy loads.
-        threads = {var: os.environ.get(var) for var in _BLAS_THREAD_VARS}
-        for var in _BLAS_THREAD_VARS:
-            os.environ.setdefault(var, "1")
-        try:
-            pool = mp.get_context("spawn").Pool(workers)
-        finally:
-            for var, value in threads.items():
-                if value is None:
-                    os.environ.pop(var, None)
-        with pool:
+        with worker_pool(workers) as pool:
             results = pool.imap(_job, jobs, chunksize=1)
             for _ in jobs:
                 try:

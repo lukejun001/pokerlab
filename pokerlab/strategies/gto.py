@@ -7,11 +7,18 @@ Sandholm 2013). Postflop it keeps both players' ranges (1326 combo weights),
 updates them with the solved strategy after every action (optionally with a
 probability floor for the opponent, ``villain_floor``), and re-solves the
 current street from the exact game state at each decision
-(``solver.postflop.solve_spot``): exact on the river, depth-limited (equity at
-the end of the street) on the flop and turn.
+(``solver.postflop.solve_spot``): exact on the river, together with the river on
+the turn (``turn_lookahead``), and on the flop with the end of the street valued
+by a learned model (``flop_model``).
 
-Only heads-up hands are solved; with more players, and if anything goes wrong
-inside a hand, it falls back to ``EquityStrategy`` and counts it in ``stats``.
+At a table with more players ``EquityStrategy`` plays unless two options are
+turned on; both are off because neither has beaten it. ``multiway_pots`` solves
+pots that are heads-up when the flop comes. ``ring`` follows the six-handed
+solution preflop (``solver.ring``), which also gives the ranges for the flop;
+where the hand leaves that tree (limps, oversized raises) ranges are estimated
+from action and VPIP (``estimated_range``). Preflop spots outside the tree, pots
+with three or more players, and any hand where something goes wrong are left to
+``EquityStrategy`` and counted in ``stats``.
 """
 
 from __future__ import annotations
@@ -22,14 +29,16 @@ from typing import Any
 
 import numpy as np
 
-from pokerlab.agents.heuristics import all_in, check_or_call
-from pokerlab.agents.preflop import hand_class
+from pokerlab.agents.heuristics import all_in, check_or_call, opponent_vpip
+from pokerlab.agents.preflop import hand_class, preflop_percentile
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import ActionRecord, Observation, Street
+from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
                                      solve_preflop)
-from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
+from pokerlab.solver.ranges import COMBOS, card_mask, combo_index, expand_classes
+from pokerlab.solver.ring import RingLine, follow, ring_solution
 from pokerlab.solver.street import DECISION, Sizing, StreetTree
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
@@ -56,6 +65,27 @@ def pseudo_harmonic(x: float, a: float, b: float) -> float:
     return ((b - x) * (1 + a)) / ((b - a) * (1 + x))
 
 
+def estimated_range(obs: Observation, seat: int) -> np.ndarray:
+    """Preflop range over the 1326 combos for a player at a multiway table.
+
+    A soft-edged top-X% of hands: X from the player's VPIP, narrower for raisers and
+    in re-raised pots, any two cards for a big blind that only checked. Callers hold the very
+    strongest hands less often (those would usually have raised). Every hand keeps a small weight."""
+    actions = [a for a in obs.history if a.street == Street.PREFLOP]
+    mine = [a for a in actions if a.seat == seat and a.type is not ActionType.CHECK]
+    raises = sum(a.type is ActionType.RAISE for a in actions)
+    raised = any(a.type is ActionType.RAISE for a in mine)
+    if not mine:
+        return np.ones(1326)
+    width = max(0.12, min(1.0, opponent_vpip(obs.player_stats.get(seat)) * 1.2))
+    width *= (0.6 if raised else 1.0) * (0.4 if raises >= 2 else 1.0)
+    q = np.array([preflop_percentile(c) for c in COMBOS])
+    weight = 1.0 / (1.0 + np.exp(np.clip((q - width) / (0.15 * width), -30, 30)))
+    if not raised:
+        weight = np.where(q < 0.25 * width, 0.35 * weight, weight)
+    return np.maximum(weight, 0.02)
+
+
 class GTOStrategy(Strategy):
     name = "gto"
 
@@ -71,9 +101,13 @@ class GTOStrategy(Strategy):
         raises: tuple[float, ...] = (1.0,),
         max_raises: int = 3,
         villain_floor: float = 0.0,
-        turn_lookahead: bool = False,
+        turn_lookahead: bool = True,
         river_cards: int | None = None,
         measured_preflop: bool = True,
+        lookahead_iterations: int = 50,
+        flop_model: bool = True,
+        multiway_pots: bool = False,
+        ring: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -88,8 +122,15 @@ class GTOStrategy(Strategy):
         # Turn solves play the river out (solver.lookahead) instead of assuming a check-down.
         self.turn_lookahead = turn_lookahead
         self.river_cards = river_cards
+        self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
+        # Flop leaves valued by the learned model (solver.leafmodel) instead of equity.
+        self.leaf_model = default_model() if flop_model else None
+        if flop_model and self.leaf_model is None:
+            raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
         self.measured_preflop = measured_preflop
+        self.multiway_pots = multiway_pots
+        self.ring = ring
         self.fallback = EquityStrategy(seed=seed)
         self.stats: Counter = Counter()
         self.last_error: str | None = None
@@ -101,12 +142,21 @@ class GTOStrategy(Strategy):
 
     def decide(self, obs: Observation) -> Action:
         self.stats["decisions"] += 1
-        if obs.num_players != 2:
+        multiway = obs.num_players != 2
+        if multiway and self.ring and obs.street == Street.PREFLOP:
+            action = self._ring_decision(obs)
+            if action is not None:
+                self.stats["ring_decisions"] += 1
+                return action
+        if multiway and not (self.multiway_pots and self._heads_up_pot(obs)):
             self.stats["multiway_fallback"] += 1
             return self.fallback.decide(obs)
         try:
             if obs.hand_id != self._hand_id:
-                self._new_hand(obs)
+                if multiway:
+                    self._new_multiway_hand(obs)
+                else:
+                    self._new_hand(obs)
             if self._broken:
                 return self.fallback.decide(obs)
             return self._decide(obs)
@@ -149,15 +199,17 @@ class GTOStrategy(Strategy):
         self._broken = False
         seats = sorted(obs.seat_positions)
         self.me = obs.seat if seat is None else seat
-        self.villain = next(s for s in seats if s != obs.seat)
+        self.villain = next(s for s in seats if s != self.me)
         self.button = obs.button_seat
         self.bb_seat = next(s for s in seats if s != self.button)
         self.pre_player = {self.button: 0, self.bb_seat: 1}  # preflop tree: small blind (button) first
         self.post_player = {self.bb_seat: 0, self.button: 1}  # postflop: big blind out of position
         self.big_blind = obs.big_blind
+        self.blinds = {self.button: self.big_blind / 2, self.bb_seat: self.big_blind}
+        self.order = (self.bb_seat, self.button)  # postflop: first to act, last to act
         self.start_stack = {s: obs.stacks[s] + obs.bets[s] for s in seats}
         effective = min(self.start_stack.values()) / self.big_blind
-        self.preflop = preflop_solution(effective, self.preflop_iterations, self.realization, self.measured_preflop)
+        self.preflop = self._preflop(effective)
         self.scale = self.big_blind / TREE_BB  # engine chips per preflop-tree chip
         self.pf_node = 0
         self.pf_path: list[tuple[int, int]] = []
@@ -168,6 +220,95 @@ class GTOStrategy(Strategy):
         self.spot_node = 0
         self.spot_street: Street | None = None
         self.pending: tuple | None = None
+
+    @staticmethod
+    def _heads_up_pot(obs: Observation) -> bool:
+        """Postflop, with exactly two players since the flop came."""
+        return (obs.street > Street.PREFLOP and obs.opponents_in_hand == 1
+                and not any(a.type is ActionType.FOLD and a.street > Street.PREFLOP for a in obs.history))
+
+    def _new_multiway_hand(self, obs: Observation) -> None:
+        """Set up postflop solving at a multiway table (called at our first postflop decision)."""
+        self._hand_id = obs.hand_id
+        self._broken = False
+        self.stats["multiway_solved_hands"] += 1
+        self.me = obs.seat
+        self.villain = next(s for s, alive in enumerate(obs.in_hand) if alive and s != obs.seat)
+        self.big_blind = obs.big_blind
+        size = len(obs.stacks)
+        self.order = tuple(sorted((self.me, self.villain), key=lambda s: (s - obs.button_seat - 1) % size))
+        self.post_player = {s: k for k, s in enumerate(self.order)}
+        label = {name: s for s, name in obs.seat_positions.items()}
+        self.blinds = {label["SB"]: self.big_blind / 2, label["BB"]: self.big_blind}
+        self.start_stack = dict.fromkeys(obs.seat_positions, 0.0)
+        paid = self._committed(obs.history)
+        self.start_stack.update({s: obs.stacks[s] + paid[s] for s in self.order})
+        self.processed = sum(a.street == Street.PREFLOP for a in obs.history)
+        line = self._ring_line(obs) if self.ring else None
+        self.ranges = []
+        for s in self.order:
+            solved = line.range(s) if line else None
+            if solved is None:
+                self.ranges.append(estimated_range(obs, s))
+            else:
+                self.stats["ring_ranges"] += 1
+                top = max(float(solved.max()), 1e-9)
+                self.ranges.append(np.maximum(expand_classes(dict(zip(CLASSES, solved / top))), 0.005))
+        self.range_street = Street.PREFLOP
+        self.spot, self.spot_node, self.spot_street, self.pending = None, 0, None, None
+
+    def _ring_line(self, obs: Observation) -> RingLine | None:
+        """This hand's preflop actions in the six-handed solution, if there is one near this stack depth."""
+        size = len(obs.stacks)
+        seats = sorted(obs.seat_positions, key=lambda s: (s - obs.button_seat - 1) % size)
+        raised = [a.seat for a in obs.history if a.street == Street.PREFLOP and a.type is ActionType.RAISE]
+        paid = dict.fromkeys(seats, 0.0)
+        paid.update({s: obs.stacks[s] + obs.bets[s] for s in seats})
+        rivals = [paid[s] for s in (raised or seats) if s != obs.seat] or [paid[s] for s in seats if s != obs.seat]
+        depth = min(paid[obs.seat], max(rivals)) / obs.big_blind
+        solution = ring_solution(depth)
+        if solution is None or not 0.6 < depth / solution.stack < 1.7:
+            return None
+        return follow(solution, obs.history, seats, obs.big_blind)
+
+    def _ring_decision(self, obs: Observation) -> Action | None:
+        line = self._ring_line(obs)
+        if line is None or line.broken:
+            return None
+        node = line.solution.nodes[line.node]
+        if node.player < 0 or node.player != line.position[obs.seat]:
+            return None
+        k = CLASSES.index(hand_class(obs.hole_cards))
+        probs = dict(zip(node.actions, line.solution.strategy(line.node)[:, k].tolist()))
+        label = self._sample(probs)
+        if label == "raise":
+            amount = node.amounts[node.actions.index(label)]
+            if node.raises:  # keep the solved multiple of the bet we face
+                target = amount / max(node.bets) * obs.current_bet
+            else:
+                target = (amount + len(line.limpers)) * obs.big_blind
+            if not obs.can(ActionType.RAISE):
+                return check_or_call(obs)
+            return Action(ActionType.RAISE, int(round(max(obs.min_raise_to, min(obs.max_raise_to, target)))))
+        return self._to_action(obs, label, 0.0, preflop=True)
+
+    def _committed(self, history: tuple[ActionRecord, ...]) -> dict[int, float]:
+        """Chips each player has put in over the whole hand."""
+        total = dict.fromkeys(self.start_stack, 0.0)
+        bets = {**total, **self.blinds}
+        current = Street.PREFLOP
+        for a in history:
+            if a.street != current:
+                total = {s: total[s] + bets[s] for s in total}
+                bets, current = dict.fromkeys(total, 0.0), a.street
+            if a.type in (ActionType.BET, ActionType.RAISE):
+                bets[a.seat] = a.amount
+            elif a.type is ActionType.CALL:
+                bets[a.seat] += a.amount
+        return {s: total[s] + bets[s] for s in total}
+
+    def _preflop(self, stack_bb: float) -> PreflopSolution:
+        return preflop_solution(stack_bb, self.preflop_iterations, self.realization, self.measured_preflop)
 
     # --- decisions ---------------------------------------------------------------
 
@@ -371,7 +512,7 @@ class GTOStrategy(Strategy):
         street = history[upto].street if upto < len(history) else obs.street
         committed = dict.fromkeys(self.start_stack, 0.0)
         bets = dict.fromkeys(self.start_stack, 0.0)
-        bets[self.button], bets[self.bb_seat] = self.big_blind / 2, self.big_blind
+        bets.update(self.blinds)
         current = Street.PREFLOP
         acted = dict.fromkeys(self.start_stack, False)
         raises, last_raise = 0, 0.0
@@ -396,9 +537,9 @@ class GTOStrategy(Strategy):
             bets = dict.fromkeys(self.start_stack, 0.0)
             acted = dict.fromkeys(self.start_stack, False)
             raises, last_raise = 0, 0.0
-        p0, p1 = self.bb_seat, self.button
+        p0, p1 = self.order
         return {
-            "pot": committed[p0] + committed[p1],
+            "pot": sum(committed.values()),  # includes players who folded preflop
             "bets": (bets[p0], bets[p1]),
             "behind": (self.start_stack[p0] - committed[p0] - bets[p0], self.start_stack[p1] - committed[p1] - bets[p1]),
             "acted": (acted[p0], acted[p1]),
@@ -407,12 +548,13 @@ class GTOStrategy(Strategy):
         }
 
     def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None) -> SpotSolution:
+        deep = self.turn_lookahead and len(board) == 4
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
-            iterations=self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
+            iterations=self.lookahead_iterations if deep else self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
             locks=locks if locks is not None else self._locks(to_act),
-            lookahead=self.turn_lookahead, river_cards=self.river_cards,
+            lookahead=deep, river_cards=self.river_cards, leaf_model=self.leaf_model,
         )
 
     def _locks(self, to_act: int):

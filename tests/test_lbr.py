@@ -75,3 +75,29 @@ def test_lbr_plays_against_exploit_and_with_preflop_calls():
         assert hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error
         assert any(k.startswith("decisions:") for k in lbr.stats)
         assert lbr.stats["hands:all"] == 6
+
+
+def test_deep_lbr_values_its_actions_with_a_full_best_response():
+    hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": FAST})
+    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "deep": True, "deep_iterations": 8})
+    seen = []
+    original = lbr._deep_values
+
+    def record(spot, node, me, combo):
+        values = original(spot, node, me, combo)
+        seen.append((len(spot.board), values))
+        return values
+
+    lbr._deep_values = record
+    play(hero, lbr, 4)
+    assert lbr.stats["broken_hands"] == 0, lbr.last_error
+    assert {4, 5} & {n for n, v in seen if v}
+    assert all(np.isfinite(list(v.values())).all() for _, v in seen)
+
+
+def test_shadow_models_lbr_as_the_targets_opponent():
+    hero = create_agent("Experimental", "Hero", 5, {"strategy": "exploit", "strategy_params": FAST})
+    lbr = create_agent("LBR", "LBR", 6, {"target": "exploit", "target_params": FAST})
+    play(hero, lbr, 1)
+    assert lbr.shadow.me == hero.strategy.me
+    assert lbr.shadow.villain == hero.strategy.villain

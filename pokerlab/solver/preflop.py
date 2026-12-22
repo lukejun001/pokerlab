@@ -177,12 +177,28 @@ def _realization_data() -> dict:
     return json.loads(REALIZATION_PATH.read_text(encoding="utf-8")).get("stacks", {})
 
 
-def measured_realization(stack_bb: float) -> dict[str, float] | None:
-    """Per-line realization factors measured for this stack depth (``solver.realization``), if any."""
-    entry = _realization_data().get(str(round(stack_bb)))
-    if not entry:
+def measured_realization(stack_bb: float) -> dict[str, object] | None:
+    """Realization factors per line for this stack depth (``solver.realization``), if any.
+
+    Between two measured depths the per-class factors are interpolated in log stack; a line
+    only one of them has is taken from that one. Outside the measured range (beyond 10% of the
+    ends) there is no measurement and the constant model applies."""
+    data = _realization_data()
+    exact = data.get(str(round(stack_bb)))
+    if exact:
+        return dict(exact.get("classes") or exact["lines"])
+    depths = sorted(int(k) for k, v in data.items() if v.get("classes"))
+    if not depths or not 0.9 * depths[0] <= stack_bb <= 1.1 * depths[-1]:
         return None
-    return dict(entry.get("classes") or entry["lines"])  # per-class factors when measured
+    low = max((d for d in depths if d <= stack_bb), default=depths[0])
+    high = min((d for d in depths if d >= stack_bb), default=depths[-1])
+    a, b = data[str(low)]["classes"], data[str(high)]["classes"]
+    t = 0.0 if low == high else float(np.log(stack_bb / low) / np.log(high / low))
+    out: dict[str, object] = {**a, **b}
+    for line in a.keys() & b.keys():
+        out[line] = {side: ((1 - t) * np.array(a[line][side]) + t * np.array(b[line][side])).tolist()
+                     for side in ("sb", "bb")}
+    return out
 
 
 @dataclass
@@ -214,13 +230,15 @@ class PreflopSolution:
 
 def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterations: int = 2000,
                   big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION,
-                  lines: dict[str, object] | None = None) -> PreflopSolution:
+                  lines: dict[str, object] | None = None,
+                  locks: dict[int, tuple[float, np.ndarray]] | None = None) -> PreflopSolution:
     """Solve heads-up preflop at ``stack_bb`` big blinds (chips = big blinds x ``big_blind``).
 
     ``oop_realization`` (see ``payoffs``) only affects pots that see a flop
     without an all-in; push/fold results do not depend on it. ``lines`` sets
     the factor per preflop line (``leaf_signature``), e.g. from
-    ``measured_realization``; lines not listed use ``oop_realization``."""
+    ``measured_realization``; lines not listed use ``oop_realization``.
+    ``locks`` partly fixes strategies at nodes (``StreetSolver.locks``)."""
     stack = stack_bb * big_blind
     sb = big_blind / 2
     tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
@@ -237,6 +255,7 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     else:
         pay = payoffs(oop_realization)
     solver = StreetSolver(tree, (ones, ones), pay)
+    solver.locks.update(locks or {})
     solver.iterate(iterations)
     return PreflopSolution(solver, big_blind, stack)
 

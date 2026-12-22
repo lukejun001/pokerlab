@@ -30,6 +30,12 @@ The target's response to each LBR bet comes from the solved spot at LBR's
 decision; for sizes outside that tree, from the neighbouring solved sizes
 mixed with the target's own pseudo-harmonic translation.
 
+With ``deep=True`` bets, calls and checks inside the solved tree are valued by a
+full best response instead of the greedy check-down: LBR may bet, face raises
+and act again on this street and, on the turn, on the river too
+(``_deep_values``). Off-tree sizes keep the greedy value, which understates
+them. It is a stronger attacker, at the cost of one more solve per turn.
+
 Preflop, LBR plays the target's own preflop solution for its seat (``preflop:
 target``), so the measurement is of the postflop play, or calls/checks with
 every hand (``preflop: call``) as in the paper's LBR variants.
@@ -47,6 +53,7 @@ from pokerlab.agents.heuristics import all_in, check_or_call
 from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import Observation, PublicHandRecord, Street
+from pokerlab.solver.lookahead import LookaheadSolver
 from pokerlab.solver.ranges import card_mask, combo_index, equity_matrices
 from pokerlab.solver.street import DECISION
 from pokerlab.strategies.base import load_strategy
@@ -67,9 +74,12 @@ class LBRAgent(Agent):
         preflop: str = "target",
         extra_sizes: tuple[float, ...] = (0.5, 1.25, 2.0),
         equity_samples: int = 40,
+        deep: bool = False,
+        deep_iterations: int = 40,
     ) -> None:
         super().__init__(agent_id, seed, target=target, target_params=target_params, preflop=preflop,
-                         extra_sizes=extra_sizes, equity_samples=equity_samples)
+                         extra_sizes=extra_sizes, equity_samples=equity_samples, deep=deep,
+                         deep_iterations=deep_iterations)
         self.shadow = load_strategy(target, seed=f"{seed}-shadow", **(target_params or {}))
         if not isinstance(self.shadow, GTOStrategy):
             raise TypeError(f"LBR needs a solver-based target ('gto', 'exploit'), not {target!r}")
@@ -78,6 +88,9 @@ class LBRAgent(Agent):
         self.preflop_mode = preflop
         self.extra_sizes = tuple(float(x) for x in extra_sizes)
         self.equity_samples = equity_samples
+        self.deep = deep
+        self.deep_iterations = deep_iterations
+        self._river_plan: tuple | None = None  # (spot, its solver with the river attached)
         self.stats: Counter = Counter()
         self.last_error: str | None = None
         self._broken_hand: int | None = None
@@ -169,14 +182,15 @@ class LBRAgent(Agent):
         my_stack, opp_stack = obs.stack, obs.stacks[target_seat]
         wp = win_prob(weights)
 
+        deep = self._deep_values(spot, node_id, me, combo_index(obs.hole_cards)) if self.deep else {}
         options: list[tuple[float, str, Action]] = []
         if to_call > 0:
             options.append((0.0, "fold", Action.fold()))
             call = min(to_call, my_stack)
             pot_eff = pot - (to_call - call)  # an uncalled excess goes back
-            options.append((wp * (pot_eff + call) - call, "call", check_or_call(obs)))
+            options.append((deep.get("call", wp * (pot_eff + call) - call), "call", check_or_call(obs)))
         else:
-            options.append((wp * pot, "check", check_or_call(obs)))
+            options.append((deep.get("check", wp * pot), "check", check_or_call(obs)))
 
         if obs.can(ActionType.BET) or obs.can(ActionType.RAISE):
             for size, fold_vec, kind in self._bet_responses(spot, node_id, them, obs):
@@ -187,6 +201,8 @@ class LBRAgent(Agent):
                 continuing = weights * (1.0 - fold_vec)
                 wpc = win_prob(continuing) if continuing.sum() > 0 else wp
                 value = fold_p * pot + (1 - fold_p) * (wpc * (pot + added + (matched - opp_bet)) - added)
+                if kind == "tree":
+                    value = deep.get(size, value)
                 if target >= obs.max_raise_to:
                     action, label = all_in(obs), "allin"
                 else:
@@ -200,6 +216,40 @@ class LBRAgent(Agent):
         self.stats[f"decisions:{tag}"] += 1
         self._tags.setdefault(obs.hand_id, set()).add(tag)
         return best[2]
+
+    def _deep_values(self, spot, node_id: int, me: int, combo: int) -> dict:
+        """Best-response value of each action at ``node_id``, by ``"check"``/``"call"`` or raise-to amount.
+
+        Chips are counted from now, like the greedy values (folding is worth 0). The target
+        follows its solved strategy on this street. On the turn, river play under each leaf is
+        solved with both players' turn strategies held fixed, which is how the target will
+        arrive there; LBR then best-responds on both streets.
+        """
+        at = np.flatnonzero(spot.combos[me] == combo)
+        if not len(at):  # the target's model rules our hand out: keep the greedy values
+            self.stats["deep_misses"] += 1
+            return {}
+        solver = spot.solver
+        if len(spot.board) == 4 and not isinstance(solver, LookaheadSolver):
+            if self._river_plan is None or self._river_plan[0] is not spot:
+                full = LookaheadSolver(solver.tree, solver.ranges, solver.payoffs, spot.combos, spot.board, spot.stacks)
+                full.locks = {i: (1.0, solver.average_strategy(i)) for i in solver.regrets}
+                full.iterate(self.deep_iterations)
+                self._river_plan = (spot, full)
+            solver = self._river_plan[1]
+        them = 1 - me
+        reach = self.shadow.ranges[them][spot.combos[them]]
+        mass = solver.payoffs.mass(me, reach)[at[0]]
+        if mass <= 0:
+            return {}
+        node = solver.tree.nodes[node_id]
+        out = {}
+        for label, amount, child in zip(node.actions, node.amounts, node.children):
+            if label == "fold":
+                continue
+            value = solver._values(child, me, reach, True)[at[0]] / mass + node.bets[me]
+            out[label if label in ("check", "call") else amount] = float(value)
+        return out
 
     def _bet_responses(self, spot, node_id: int, them: int, obs: Observation):
         """``(raise-to amount, target fold probability per combo)`` for every bet LBR considers."""

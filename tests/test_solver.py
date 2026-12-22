@@ -203,6 +203,17 @@ def test_lookahead_with_a_check_only_river_equals_the_equity_leaf():
     assert np.allclose(base.expected_values(), deep.expected_values(), rtol=1e-5)
 
 
+def test_lookahead_action_values_average_to_the_node_value():
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    deep = LookaheadSolver(tree, reach, payoffs, combos, board, behind)
+    deep.iterate(20)
+    parts = np.stack([deep._values(child, 0, reach[1], False) for child in tree.nodes[0].children])
+    whole = deep._values(0, 0, reach[1], False)
+    assert np.allclose((deep.average_strategy(0) * parts).sum(axis=0), whole, rtol=1e-4, atol=1e-2)
+
+
 def test_lookahead_converges_and_changes_values():
     from pokerlab.solver.lookahead import LookaheadSolver
 
@@ -260,3 +271,80 @@ def test_per_class_realization_model_and_calibration():
     assert len(model["sb"]) == len(model["bb"]) == len(CLASSES)
     solution = solve_preflop(30, iterations=150, lines=result["classes"])  # the factors plug back in
     assert np.isfinite(solution.solver.exploitability())
+
+
+# --- compiled kernels --------------------------------------------------------------
+
+def test_compiled_strengths_order_hands_like_the_engine_evaluator():
+    from pokerlab.engine.cards import evaluate
+    from pokerlab.solver.ranges import COMBOS, _strengths
+
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        board = tuple(int(c) for c in rng.choice(52, 5, replace=False))
+        fast = _strengths(np.arange(len(COMBOS)), board)
+        live = np.flatnonzero(fast >= 0)
+        assert all(fast[i] == -1 for i, c in enumerate(COMBOS) if set(c) & set(board))
+        slow = np.array([evaluate((*COMBOS[i], *board)) for i in live])
+        assert np.array_equal(np.unique(fast[live], return_inverse=True)[1], np.unique(slow, return_inverse=True)[1])
+
+
+def test_compiled_traversal_matches_the_recursive_reference():
+    tree, reach, payoffs, *_ = _turn_spot(size=60)
+    fast, slow = StreetSolver(tree, reach, payoffs), StreetSolver(tree, reach, payoffs)
+    lock = np.zeros((2, 60))
+    lock[1] = 1.0
+    node = next(i for i, n in enumerate(tree.nodes) if n.kind == "decision" and n.player == 1 and len(n.actions) == 2)
+    for s in (fast, slow):
+        s.locks[node] = (0.4, lock)
+    slow._traverse = lambda p: slow._cfr(0, p, slow.ranges[p], slow.ranges[1 - p])
+    fast.iterate(5)
+    slow.iterate(5)
+    for i in fast.regrets:
+        assert np.allclose(fast.regrets[i], slow.regrets[i], atol=1e-2)
+        assert np.allclose(fast.average_strategy(i), slow.average_strategy(i), atol=1e-3)
+
+
+# --- learned flop leaf values --------------------------------------------------------
+
+def _random_leaf_model(scale=0.3):
+    from pokerlab.solver.leafmodel import FEATURES, LeafModel
+
+    rng, h = np.random.default_rng(0), 6
+    return LeafModel([scale * rng.normal(size=s) for s in ((len(FEATURES), h), (h,), (h, h), (h,), (h,), (1,))])
+
+
+def test_compiled_leaf_network_matches_the_plain_model():
+    from pokerlab.solver.leafmodel import _spread, leaf_features
+
+    rng, model = np.random.default_rng(1), _random_leaf_model()
+    equity = [rng.random((30, 4)), rng.random((20, 4))]
+    weight = [rng.random((30, 4)), rng.random((20, 4))]
+    static, spr = rng.random((3, 30)), np.array([0.5, 1.0, 4.0, 13.0])
+    plain = model(leaf_features(equity, weight, static, 0, spr))
+    mean, spread = _spread(equity[0], weight[0])
+    fast = model.gains(equity[0], model.static_part(static, 0), mean, spread, _spread(equity[1], weight[1])[1], spr)
+    assert np.allclose(plain, fast, atol=1e-5)
+
+
+def test_flop_solve_with_a_leaf_model_splits_the_pot_and_converges():
+    from pokerlab.solver.postflop import solve_spot
+
+    rng = np.random.default_rng(2)
+    ranges = tuple(np.where(rng.random(1326) < 0.2, rng.random(1326), 0.0) for _ in range(2))
+    args = ((3, 17, 30), ranges, 600.0, (0.0, 0.0), (3000.0, 3000.0), 0, Sizing(), 100.0)
+    plain = solve_spot(*args, iterations=60, samples=10).solver
+    solver = solve_spot(*args, iterations=60, samples=10, leaf_model=_random_leaf_model()).solver
+    assert np.isclose(sum(solver.expected_values()), 600.0, rtol=1e-6)
+    assert solver.exploitability_pct() < 5
+    assert abs(solver.expected_values()[0] - plain.expected_values()[0]) > 0.5
+
+
+def test_realization_interpolates_between_measured_depths():
+    from pokerlab.solver.preflop import measured_realization
+
+    low, mid, high = (measured_realization(s) for s in (100, 140, 200))
+    line = "raise:250,call"
+    a, m, b = (np.array(x[line]["bb"]) for x in (low, mid, high))
+    assert np.all(m >= np.minimum(a, b) - 1e-9) and np.all(m <= np.maximum(a, b) + 1e-9)
+    assert measured_realization(1000) is None

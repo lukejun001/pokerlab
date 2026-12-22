@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "pokerkit>=0.7",
     "numpy>=1.26",
+    "numba>=0.60",
     "pandas>=2.0",
     "pyyaml>=6.0",
 ]
@@ -26,7 +27,7 @@ include = ["pokerlab*"]
 [tool.setuptools.package-data]
 "pokerlab.agents" = ["data/*.json"]
 "pokerlab" = ["configs/*.yaml"]
-"pokerlab.solver" = ["data/*.json"]
+"pokerlab.solver" = ["data/*.json", "data/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
