@@ -150,3 +150,19 @@ def test_gto_solves_heads_up_pots_at_a_full_table():
     assert s.stats["fallback_hands"] == 0, s.last_error
     assert s.stats["multiway_solved_hands"] > 0
     assert checked and max(checked) < 1e-6  # the rebuilt pot and stacks match the table
+
+
+def test_gto_plays_the_six_handed_solution_preflop():
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    params = {"strategy": "gto", "strategy_params": {"postflop_iterations": 10, "flop_samples": 6}}
+    agents = {k: create_agent("Experimental", f"h{k}", k, params) for k in range(6)}
+    for hand in range(30):
+        play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
+                  game=game, rake_function=rake, deck_rng=random.Random(f"ring-{hand}"), hand_id=hand, strict=True)
+    stats = [a.strategy.stats for a in agents.values()]
+    assert all(s["fallback_hands"] == 0 for s in stats), [a.strategy.last_error for a in agents.values()]
+    ring, other = sum(s["ring_decisions"] for s in stats), sum(s["multiway_fallback"] for s in stats)
+    assert ring > 5 * other  # among players of the solution, hands stay in its tree
+    assert sum(s["ring_ranges"] for s in stats) > 0
