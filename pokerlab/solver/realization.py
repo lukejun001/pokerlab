@@ -166,7 +166,7 @@ def consistent_class_realization(stack_bb: float, rounds: int = 4, flops: int = 
     """Calibrate per-class factors so every class's leaf share matches its flop-solved share.
 
     Factors start at 1 (small blind) and 0.9 (big blind) and move multiplicatively,
-    ``factor *= (measured / model) ** step``; classes a line barely contains keep
+    ``factor *= (measured / model) ** step`` with steps shrinking each round; classes a line barely contains keep
     their factor (they are measured once they start playing the line).
     """
     models: dict[str, dict[str, list[float]]] = {}
@@ -183,11 +183,12 @@ def consistent_class_realization(stack_bb: float, rounds: int = 4, flops: int = 
             sb, bb = np.array(model["sb"]), np.array(model["bb"])
             f_sb, f_bb, e_sb, e_bb = model_shares(sb, bb, reach_sb, reach_bb)
             # target share = measured realization x the class's preflop equity share
+            pace = step / (1 + k / 2)  # shrinking steps average out the noise of each round's flops
             for name, factors, want, have, weight in (("sb", sb, m["sb"] * e_sb, f_sb, m["sb_weight"]),
                                                       ("bb", bb, m["bb"] * e_bb, f_bb, m["bb_weight"])):
                 ok = (weight > min_weight * weight.max()) & np.isfinite(want) & np.isfinite(have) & (have > 0)
                 ratio = np.clip(want[ok], 0.01, None) / have[ok]
-                factors[ok] = np.clip(factors[ok] * ratio ** step, *clip)
+                factors[ok] = np.clip(factors[ok] * ratio ** pace, *clip)
                 errors.append(float(np.average(np.abs(want[ok] - have[ok]), weights=weight[ok])) if ok.any() else 0.0)
             models[line] = {"sb": np.round(sb, 4).tolist(), "bb": np.round(bb, 4).tolist()}
         history.append(round(float(np.mean(errors)), 4))

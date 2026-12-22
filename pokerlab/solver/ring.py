@@ -518,7 +518,8 @@ def solve_ring(stack: float, rounds: int = 3, flops: int = 12, iterations: int =
             for key, m in pool.imap_unordered(_measure, jobs):
                 i = best[key][1]
                 a, b = (POSITIONS.index(x) for x in key.split("-")[:2])
-                factors[key], error = move_factors(factors[key], m, reach[i, a], reach[i, b], step)
+                factors[key], error = move_factors(factors[key], m, reach[i, a], reach[i, b],
+                                                   step / (1 + k / 2))
                 off.append(error)
             errors.append(round(float(np.mean(off)), 4))
             solver = RingSolver(stack, factors)
