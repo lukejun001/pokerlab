@@ -100,6 +100,7 @@ pokerlab/
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
     gto.py           GTOStrategy: heads-up solved preflop, re-solved postflop
     exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies
+    blueprint.py     BlueprintStrategy: plays the six-handed self-play solution, optionally solving live
   solver/
     tree.py, cfr.py  explicit game trees and CFR / CFR+
     best_response.py exact best responses and exploitability
@@ -113,6 +114,8 @@ pokerlab/
     preflop.py       heads-up preflop over 169 classes (data/class_equity.json)
     realization.py   calibrates preflop leaves against flop solves
     ring.py          six-handed preflop (data/ring_100.npz)
+    abstraction.py   groups hands into buckets on every street (data/buckets.npz)
+    blueprint.py     six-handed self-play over whole hands (Monte Carlo CFR)
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
   simulation/
@@ -323,8 +326,9 @@ is the yardstick throughout.
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
 | Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
+| Six-handed blueprint (`solver/blueprint.py`, opt-in: `blueprint`) | **approximate**: whole hands at 100bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.8 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5 | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -401,8 +405,8 @@ results below for a longer run). These numbers measure results against particula
 exploitability; the local best response below measures the latter.
 
 **Exploitability: local best response** (`results/bench_lbr.json`), also measured
-before those changes. The two `exploit` rows are unreliable: LBR's shadow copy modeled the
-wrong player's tendencies, since fixed but not yet measured again. LBR
+before those changes. The two `exploit` rows are unreliable (LBR's shadow copy modeled the
+wrong player's tendencies); the corrected runs are in the next table. LBR
 knows the strategy (through a shadow copy) but not its cards, and bets,
 raises, calls or folds greedily against the strategy's actual range and fold
 frequencies, with extra sizes the strategy never solved (half pot, 1.25x
@@ -421,10 +425,7 @@ strategy:
 
 LBR finds no profitable exploit of the GTO strategy: its winnings are
 statistically zero, also when it enters every pot preflop so that the
-strategy's assumed opponent ranges are wrong (LBR-call). The exploit
-strategy is the more exposed one, as expected of opponent modeling: against
-LBR-call, whose preflop calls skew the statistics it adapts to, it loses
-81 +/- 84 bb/100, just short of significance. The sanity check shows it is not toothless: against the
+strategy's assumed opponent ranges are wrong (LBR-call). The sanity check shows it is not toothless: against the
 same strategy crippled to 3 iterations per solve it wins 2 big blinds a hand,
 mostly by shoving flops into a strategy that folds too much. `bench` prints
 where LBR won its chips; against the current default its most profitable
@@ -435,6 +436,23 @@ bound, not a proof of low exploitability: LBR assumes the hand checks down
 after its action, so it cannot find multi-street exploits (for example
 against the equity estimate at the end of the flop and turn), and in this
 version it plays the strategy's own preflop.
+
+**How far to trust the opponent model.** The current versions, with LBR's
+shadow copy fixed (1,600 hands each, luck-adjusted, bb/100). "Seeded" starts
+`exploit` with a long history of a calling station, so against LBR-deep its
+model is badly wrong:
+
+| strategy | vs CallingStation | vs LBR-deep | vs LBR-call |
+|---|---|---|---|
+| gto | not run | -5 +/- 70 | -1 +/- 63 |
+| exploit, cap 0.8 | **+244 +/- 93** | -53 +/- 62 | -45 +/- 57 |
+| exploit, cap 0.5 | **+243 +/- 93** | -49 +/- 62 | not run |
+| exploit, cap 0.8, seeded | **+252 +/- 113** | **-188 +/- 59** | not run |
+| exploit, cap 0.5, seeded | **+318 +/- 103** | **-147 +/- 59** | not run |
+
+In the unseeded runs the memory is too short for either cap to matter much. In
+the seeded ones the lower cap did no worse on both counts, within noise, so it
+is the default as the safer choice. A wrong model is still expensive.
 
 **Slumbot** (`results/slumbot_gto_v2.json`, 200bb, 2,000 hands of the GTO
 strategy, 95% intervals): raw -36 +/- 80 bb/100; winnings minus Slumbot's
@@ -459,16 +477,45 @@ LAG, CallingStation, Balanced and LoosePassive, as the difference from
 | both | -26 +/- 27 | 9,000 |
 
 With three seats of each at one table, solved preflop scored -5 +/- 8 against
-`EquityStrategy` (24,000 hands). Neither option has shown a gain, so both are
-off and `EquityStrategy` plays every table with more than two players. The
-postflop options in these runs were the old ones (equity leaves).
+`EquityStrategy` (24,000 hands). The postflop options in these runs were the
+old ones (equity leaves). With the current ones, both options together scored
+**+7.4 +/- 7.2** at one table with `EquityStrategy` (15,000 hands), but
+-8.9 +/- 14.6 relative to it against the five built-in opponents (24,000
+hands). Wider opponent ranges (`villain_floor=0.1`) changed that by
+-4.5 +/- 6.9.
+
+The blueprint, on 24,000 hands against the same five opponents (160 million
+training deals), as the difference from `EquityStrategy`:
+
+| strategy | difference, bb/100 | at one table with `EquityStrategy` |
+|---|---|---|
+| `blueprint` | **-20.9 +/- 16.4** | +0.5 +/- 6.2 |
+| `blueprint?postflop=false` (`EquityStrategy` after the flop) | -6.9 +/- 15.3 | +5.6 +/- 8.0 |
+| `blueprint?search=true` (heads-up pots solved live) | -11.6 +/- 17.3 | not run |
+| `blueprint?exploit=true` (the same, leaning on observed tendencies) | +9.1 +/- 23.1 | not run |
+
+The last row is a separate match on other deals with 100-hand sessions; the
+others forget their opponents every 10 hands. More training is not the
+bottleneck: 402 million deals beat 160 million by 1.0 +/- 0.4 bb/100 inside the
+simplified game. A default for six-handed play has to beat `EquityStrategy`
+clearly at one table and do at least as well against the built-in opponents.
+Nothing has met both conditions yet, so every option is off and
+`EquityStrategy` plays every table with more than two players.
+
+The blueprint file (13 MB) is not in the repository. This trains one; three
+hours on two cores gave about 160 million deals:
+
+```bash
+.venv/bin/python -m pokerlab.solver.blueprint --minutes 180 --threads 3 --out results/blueprint_3p.npz --checkpoint results/blueprint_3p_state.npz
+```
 
 **Other experiments.** Recalibrating the 100bb preflop model with twice the
 flops: two independent runs disagreed on 25-31% of hands, worth about
 3 bb/100 to a best response, as much as they differ from the stored one (about
 4), so the stored one stays. A third bet size (1.5x pot overbet,
 `gto?bets=[0.33,0.75,1.5]`): -6 +/- 93 against LBR and +19 +/- 43 head-to-head
-against the default over 1,200 hands each, so the default keeps two sizes.
+against the default over 1,200 hands each, and +0.1 +/- 21.6 head-to-head over
+6,000 hands with the current postflop solver, so the default keeps two sizes.
 
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
 interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
@@ -487,8 +534,10 @@ show whether it helps.
 ahead of time, as Libratus did) is far beyond pure Python; the re-solving
 approach here is what such bots do at the table, with a small learned model in
 place of a blueprint at the end of the flop. Six-handed play has no
-equilibrium guarantee at all and needs Pluribus-scale compute; the GTO and
-exploit strategies leave tables with more than two players to
+equilibrium guarantee at all. The blueprint here is a small version of
+Pluribus's (which used far more compute), and it solves live only in pots with
+two players on the flop; the GTO and exploit strategies leave tables with more
+than two players to
 `EquityStrategy` unless the options above are on.
 
 ## Extending
