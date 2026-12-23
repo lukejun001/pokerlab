@@ -408,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     att.add_argument("--target", default="exploit", help="the strategy under attack (it must play the blueprint)")
     att.add_argument("--attacker", help="best response trained with `python -m pokerlab.solver.blueprint --attack`")
     att.add_argument("--attacks", help="comma-separated: trained (that file), lbr (it, plus a local best response where "
-                                       "the target solves live), control (the target itself); default: all that can run")
+                                       "the target solves live), sizes (lbr, plus odd preflop raises), control (the target itself); default: all that can run")
     att.add_argument("--players", type=int, default=6, choices=range(3, 7))
     att.add_argument("--deals", type=int, default=300, help="deals per attack (each is played once from every seat)")
     att.add_argument("--chunk-size", type=int, default=100, help="deals after which everyone's memory is cleared")

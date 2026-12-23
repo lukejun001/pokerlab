@@ -529,6 +529,35 @@ cores gave about 160 million deals:
 .venv/bin/python -m pokerlab.solver.blueprint --minutes 180 --threads 3 --out results/my_blueprint.npz --checkpoint results/my_blueprint_state.npz
 ```
 
+**Attacking the six-handed bot.** `pokerlab attack` puts one attacker at a table
+with five copies of a strategy. The attacker knows the strategy, not its cards, so
+what it wins is a lower bound on how exploitable the strategy is:
+
+- `trained`: a best response to the stored blueprint, learned by self-play in the
+  simplified game (`python -m pokerlab.solver.blueprint --attack BLUEPRINT`);
+- `lbr`: a local best response in pots the target solves live, and elsewhere the
+  target's own play (or the trained attacker, with `--attacker FILE`);
+- `sizes`: `lbr`, plus preflop raises of a size the target answers badly;
+- `control`: the target itself, which should win nothing.
+
+| target | attack | attacker wins (bb/100) | hands |
+|---|---|---|---|
+| `blueprint`, inside the simplified game | `trained` (88 million deals) | +1.7 +/- 0.3 | |
+| `blueprint`, real tables | `trained` | -0.6 +/- 5.0 | 60,000 |
+| `blueprint?resolve=false` (raise sizes rounded to the nearest solved one) | `sizes` | **+88.7 +/- 16.5** | 12,000 |
+| `blueprint` (now) | `sizes` | **-32.1 +/- 21.3** | 12,000 |
+| `exploit` with 2 solver iterations (sanity check) | `lbr` | **+155.4 +/- 17.5** | 12,000 |
+
+The `sizes` rows found a real hole: the bot answered a 100bb all-in like a normal
+raise. Now a preflop raise more than 1.6 times away from every solved size is solved at
+the table, from that raise on, with the real sizes and every player's real stack
+(`solver/resolve.py`; under a second in most spots, 3 to 4 with several players
+still to act). At 10bb heads-up it finds the known push/fold solution. After the
+flop, heads-up pots were already solved with the real pot and stacks; in larger
+pots an odd size hands the decision to `EquityStrategy`. `sizes` loses now because
+it believes its own estimates, which assume hands are checked down; that is not
+proof that no size works.
+
 **Other experiments.** Recalibrating the 100bb preflop model with twice the
 flops: two independent runs disagreed on 25-31% of hands, worth about
 3 bb/100 to a best response, as much as they differ from the stored one (about
