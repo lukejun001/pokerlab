@@ -8,8 +8,9 @@ played by ``EquityStrategy``, and ``stats`` counts why.
 
 There is a blueprint for each of several stack depths (``data/blueprint_*``).
 Every decision uses the one nearest to the effective stack: the smaller of ours
-and the deepest one against us in the pot. With ``path`` only that file is used,
-and hands far from its depth are left to ``EquityStrategy``.
+and the deepest one against us in the pot. Hands far from
+every solved depth are left to ``EquityStrategy``. With ``path`` only that file
+is used.
 
 A preflop raise far from every solved size (``SIMILAR``) is not translated: the
 hand is solved again from that raise on with the real sizes and stacks
@@ -286,10 +287,9 @@ class BlueprintStrategy(Strategy):
         if not self.fixed:
             nearest = min(library(), key=lambda d: abs(np.log(d / depth)))
             self.blueprint = load_blueprint(library()[nearest])
-        ratio = depth / self.blueprint.spec["stack"]
-        self._too_deep = ratio > 1.7
-        ends = not self.fixed and (depth < min(library()) or depth > max(library()))
-        return 0.6 < ratio < 1.7 or ends
+        solved = self.blueprint.spec["stack"]
+        # Below about ten big blinds the game is all-in or fold, and the shallowest blueprint still plays it.
+        return 0.6 < depth / solved < 1.7 or not self.fixed and depth < solved <= 12
 
     def _plan(self, obs: Observation, line: Line) -> Plan | None:
         """The hand solved with its real preflop sizes, if a raise in it calls for that."""
@@ -406,5 +406,5 @@ class BlueprintStrategy(Strategy):
         if kind == CALL or not (obs.can(ActionType.RAISE) or obs.can(ActionType.BET)):
             return check_or_call(obs)
         if tree.to[edge] >= self.blueprint.spec["stack"]:
-            return raise_to(obs, 2.5 * max(obs.current_bet, obs.pot / 2.5)) if self._too_deep else all_in(obs)
+            return all_in(obs)
         return bet_pot_fraction(obs, self.blueprint.fraction(line.node, edge))
