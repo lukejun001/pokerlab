@@ -46,11 +46,18 @@ pots that are heads-up on the flop, the ones the target solves; before the flop
 and in bigger pots it plays the target's blueprint, or the blueprint at
 ``attacker``: a best response trained with ``solver.blueprint --attack``. The
 other seats are all taken to play the target's strategy.
+
+``preflop: sizes`` (three to six players) looks for raise sizes the target
+answers badly. Before each preflop decision it asks a copy of the target how
+every player left would answer raises of ``preflop_sizes`` big blinds and
+all-in, and makes the best one when it beats calling or raising normally by
+``edge`` big blinds. Everyone is taken to check the hand down after a call.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -59,8 +66,9 @@ from pokerlab.agents.base import Agent
 from pokerlab.agents.heuristics import all_in, check_or_call
 from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.actions import Action, ActionType
-from pokerlab.engine.observations import Observation, PublicHandRecord, Street
+from pokerlab.engine.observations import ActionRecord, Observation, PublicHandRecord, Street
 from pokerlab.solver.lookahead import LookaheadSolver
+from pokerlab.solver.preflop import CLASSES, class_equity, pair_counts
 from pokerlab.solver.ranges import card_mask, combo_index, equity_matrices
 from pokerlab.solver.street import DECISION
 from pokerlab.strategies.base import load_strategy
@@ -85,18 +93,24 @@ class LBRAgent(Agent):
         deep: bool = False,
         deep_iterations: int = 40,
         attacker: str | None = None,
+        preflop_sizes: tuple[float, ...] = (5, 12, 30),
+        edge: float = 0.3,
     ) -> None:
         super().__init__(agent_id, seed, target=target, target_params=target_params, preflop=preflop,
                          extra_sizes=extra_sizes, equity_samples=equity_samples, deep=deep,
-                         deep_iterations=deep_iterations, attacker=attacker)
+                         deep_iterations=deep_iterations, attacker=attacker,
+                         preflop_sizes=preflop_sizes, edge=edge)
         self.shadow = load_strategy(target, seed=f"{seed}-shadow", **(target_params or {}))
         self._copy = self.shadow  # the whole target; ``shadow`` is the part of it that solves
         if isinstance(self.shadow, BlueprintStrategy) and self.shadow.search:
             self.shadow = self.shadow.search
-        if not isinstance(self.shadow, GTOStrategy):
+        solves = isinstance(self.shadow, GTOStrategy)
+        if not solves and not (preflop == "sizes" and isinstance(self.shadow, BlueprintStrategy)):
             raise TypeError(f"LBR needs a solver-based target ('gto', 'exploit'), not {target!r}")
-        if preflop not in ("target", "call"):
-            raise ValueError("preflop must be 'target' or 'call'")
+        if preflop not in ("target", "call", "sizes"):
+            raise ValueError("preflop must be 'target', 'call' or 'sizes'")
+        self.preflop_sizes, self.edge = tuple(float(x) for x in preflop_sizes), edge
+        self._size_plans: dict = {}  # preflop situation -> best odd raise for each class
         self.preflop_mode = preflop
         self.extra_sizes = tuple(float(x) for x in extra_sizes)
         self.equity_samples = equity_samples
@@ -118,6 +132,10 @@ class LBRAgent(Agent):
             return check_or_call(obs)
         self._seat[obs.hand_id] = obs.seat
         if obs.num_players != 2 and not self._attackable(obs):
+            if self.preflop_mode == "sizes" and self._table and obs.street == Street.PREFLOP:
+                action = self._size_attack(obs)
+                if action:
+                    return action
             return self._table.decide(obs) if self._table else check_or_call(obs)
         try:
             target_seat = self._target_seat(obs)
@@ -138,11 +156,72 @@ class LBRAgent(Agent):
                 self._copy, "_blueprint", lambda players: None)(obs.num_players)
             if whole is None:
                 raise TypeError("with three to six players LBR needs a target that plays the blueprint and solves live")
-            self.shadow = whole.search
+            self._whole, self.shadow = whole, whole.search
             path = {"path": self._attacker} if self._attacker else {}
             self._table = BlueprintStrategy(seed=self._table_seed, **path)
             self._table.stats = Counter()  # its counts would mix with the net:/hands: ones
-        return self._table is not None and self._table._near_solved_depth(obs) and self.shadow._heads_up_pot(obs)
+        return self._table is not None and self.shadow is not None and self._table._near_solved_depth(obs) and self.shadow._heads_up_pot(obs)
+
+    def _size_attack(self, obs: Observation) -> Action | None:
+        """A raise of unusual size worth more than normal play, if the target's answers allow one."""
+        if not obs.can(ActionType.RAISE) or not self._table._near_solved_depth(obs):
+            return None
+        key = (obs.history and tuple((a.seat, a.type, a.amount) for a in obs.history), obs.seat, obs.button_seat, obs.stacks)
+        if key not in self._size_plans:
+            bb, level = obs.big_blind, obs.current_bet
+            normal = 2.5 * level if level <= bb else 3 * level
+            sizes = [int(s * bb) for s in self.preflop_sizes if s * bb > 1.6 * normal and s * bb < 0.7 * obs.max_raise_to]
+            odd = [(s, self._raise_value(obs, s)) for s in [*sizes, obs.max_raise_to]]
+            usual = self._raise_value(obs, int(max(obs.min_raise_to, min(normal, obs.max_raise_to))))
+            self._size_plans[key] = [(s, v) for s, v in odd if v is not None], usual
+        odd, usual = self._size_plans[key]
+        if not odd:
+            return None
+        k = CLASSES.index(hand_class(obs.hole_cards))
+        size, value = max(((s, float(v[k])) for s, v in odd), key=lambda x: x[1])
+        weights = [self._whole._preflop_range(obs, s) for s in obs.seat_positions
+                   if s != obs.seat and obs.in_hand[s] and obs.bets[s] == obs.current_bet > obs.big_blind]
+        call = 0.0
+        if weights and weights[0] is not None:
+            reach = pair_counts()[k] * weights[0]
+            equity = float(reach @ class_equity()[k] / max(reach.sum(), 1e-12))
+            call = equity * (obs.pot + obs.to_call) - obs.to_call
+        if value <= max(0.0, call, float(usual[k]) if usual is not None else 0.0) + self.edge * obs.big_blind:
+            return None
+        tag = "preflop_allin" if size >= obs.max_raise_to else f"preflop_raise_{size / obs.big_blind:g}bb"
+        self.stats[f"decisions:{tag}"] += 1
+        self._tags.setdefault(obs.hand_id, set()).add(tag)
+        return all_in(obs) if size >= obs.max_raise_to else Action(ActionType.RAISE, size)
+
+    def _raise_value(self, obs: Observation, to: int) -> np.ndarray | None:
+        """Chips each of the 169 classes gains by raising to ``to``: the pot when all fold, or its equity against
+        the first player who does not (the rest then fold)."""
+        size, counts, equity = len(obs.stacks), pair_counts(), class_equity()
+        added = to - obs.bets[obs.seat]
+        bets, stacks, live = list(obs.bets), list(obs.stacks), list(obs.in_hand)
+        bets[obs.seat], stacks[obs.seat] = to, obs.stack - added
+        history = [*obs.history, ActionRecord(obs.seat, Street.PREFLOP, ActionType.RAISE, to, stacks[obs.seat] == 0)]
+        alone, value = np.ones(len(CLASSES)), np.zeros(len(CLASSES))
+        for k in range(1, size):
+            s = (obs.seat + k) % size
+            if not live[s] or not obs.seat_positions.get(s) or stacks[s] == 0:
+                continue
+            seen = replace(obs, seat=s, hole_cards=(0, 1), bets=tuple(bets), stacks=tuple(stacks), in_hand=tuple(live),
+                           history=tuple(history), pot=obs.pot + added)
+            policy, reach = self._whole.preflop_policy(seen), self._whole._preflop_range(seen, s)
+            if policy is None:
+                return None
+            weights = counts * (np.ones(len(CLASSES)) if reach is None else reach)
+            stay = weights @ (1 - policy[0]) / np.maximum(weights.sum(axis=1), 1e-12)
+            going = weights * (1 - policy[0])
+            share = (going * equity).sum(axis=1) / np.maximum(going.sum(axis=1), 1e-12)
+            matched = min(to, bets[s] + stacks[s])
+            cost = matched - obs.bets[obs.seat]
+            value += alone * stay * (share * (obs.pot + cost + matched - bets[s]) - cost)
+            alone = alone * (1 - stay)
+            live[s] = False
+            history.append(ActionRecord(s, Street.PREFLOP, ActionType.FOLD, 0, False))
+        return value + alone * obs.pot
 
     @staticmethod
     def _target_seat(obs: Observation) -> int:

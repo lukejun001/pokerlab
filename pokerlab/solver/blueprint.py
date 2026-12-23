@@ -69,6 +69,14 @@ class GameSpec:
     multiway: tuple[Sizes, ...] = (Sizes((0.5,), (1.0,), 2), Sizes((0.75,), (ALL_IN,), 2),
                                    Sizes((0.75,), (ALL_IN,), 2))
     commit: float = 0.67  # postflop, a bet above this share of the stack behind is all-in
+    preflop_raises: int = 4  # the last of them is always all-in
+
+    @classmethod
+    def load(cls, text: str) -> GameSpec:
+        spec = json.loads(text)
+        for name in ("heads_up", "multiway"):
+            spec[name] = tuple(Sizes(tuple(s["bets"]), tuple(s["raises"]), s["limit"]) for s in spec[name])
+        return cls(**{**spec, "seats": tuple(spec["seats"])})
 
 
 class Tree:
@@ -117,7 +125,7 @@ class Tree:
                 can_call = False
             if can_call:
                 edges[me].append((CALL, level, preflop(nxt, live, put(level), raises, acted | {p}, joined)))
-            if level < stack and raises < 4:
+            if level < stack and raises < spec.preflop_raises:
                 callers = sum(bets[q] == level for q in involved)
                 if raises == 0:
                     to = (3.0 if p >= 4 else 2.5) + len(involved)
@@ -125,7 +133,7 @@ class Tree:
                     to = level * (4 if p >= 4 else 3) + max(0, callers - 1) * level
                 else:
                     to = level * 2.3
-                if raises >= 3 or to > 0.45 * stack or spec.preflop_jam_only:
+                if raises >= spec.preflop_raises - 1 or to > 0.45 * stack or spec.preflop_jam_only:
                     to = stack
                 edges[me].append((RAISE, to, preflop(nxt, live, put(to), raises + 1, frozenset({p}), joined)))
             return me
@@ -438,7 +446,7 @@ class Trainer:
 
     def resume(self, path: Path) -> None:
         with np.load(path) as f:
-            if str(f["spec"]) != json.dumps(asdict(self.spec)) or len(f["regrets"]) != self.entries:
+            if GameSpec.load(str(f["spec"])) != self.spec or len(f["regrets"]) != self.entries:
                 raise ValueError(f"{path} was trained on a different game")
             self.regrets, self.sums = f["regrets"], f["sums"]
             self.batches, self.deals = int(f["batches"]), int(f["deals"])
@@ -457,10 +465,8 @@ class Attacker(Trainer):
     def __init__(self, path: str | Path, boards: Boards | None, seed: int = 0, floor: float = 0.04,
                  prior: float = 1.0) -> None:
         with np.load(path) as f:
-            spec, target = json.loads(str(f["spec"])), f["probs"]
-        for name in ("heads_up", "multiway"):
-            spec[name] = tuple(Sizes(tuple(s["bets"]), tuple(s["raises"]), s["limit"]) for s in spec[name])
-        super().__init__(GameSpec(**{**spec, "seats": tuple(spec["seats"])}), boards, seed)
+            spec, target = GameSpec.load(str(f["spec"])), f["probs"]
+        super().__init__(spec, boards, seed)
         if len(target) != self.entries:
             raise ValueError(f"{path}: the strategy does not fit its tree")
         _drop_rare(target, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, floor)
@@ -528,6 +534,8 @@ def main() -> None:
     parser.add_argument("--minutes", type=float, default=60)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--max-players", type=int, default=3)
+    parser.add_argument("--stack", type=float, default=100, help="depth in big blinds")
+    parser.add_argument("--preflop-raises", type=int, default=4, help="the last one is all-in; deep stacks need more")
     parser.add_argument("--batch", type=int, default=2_000_000)
     parser.add_argument("--flops", type=int, default=1500)
     parser.add_argument("--runouts", type=int, default=20)
@@ -537,7 +545,8 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, help="keep the training state here and continue from it if it exists")
     args = parser.parse_args()
     t = time.time()
-    trainer = Attacker(args.attack, None) if args.attack else Trainer(GameSpec(max_players=args.max_players), None)
+    trainer = Attacker(args.attack, None) if args.attack else Trainer(
+        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises), None)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
     elif args.attack and args.start:

@@ -18,7 +18,7 @@ from pokerlab.agents.experimental import ExperimentalAgent
 from pokerlab.engine.actions import Action
 from pokerlab.engine.observations import Observation, PublicHandRecord, Street
 
-ATTACKS = ("trained", "lbr", "control")
+ATTACKS = ("trained", "lbr", "sizes", "control")
 
 
 class SparringAgent(ExperimentalAgent):
@@ -52,13 +52,15 @@ def attack_lineup(target: str, attack: str, attacker: str | None = None, players
 
     ``trained`` plays the best response stored at ``attacker`` (``solver.blueprint --attack``). ``lbr`` plays it
     too, except in the pots the target solves live, where it plays a local best response (``agents.lbr``).
+    ``sizes`` also looks for preflop raises of a size the target answers badly.
     ``control`` is the target itself, which should win nothing."""
     if attack == "trained":
         if not attacker:
             raise ValueError("the trained attack needs the file of a trained attacker")
         first = {"type": "Experimental", "params": {"strategy": "blueprint", "strategy_params": {"path": attacker}}}
-    elif attack == "lbr":
-        first = {"type": "LBR", "params": {"target": target, "deep": True, "attacker": attacker}}
+    elif attack in ("lbr", "sizes"):
+        first = {"type": "LBR", "params": {"target": target, "deep": True, "attacker": attacker,
+                                           "preflop": "sizes" if attack == "sizes" else "target"}}
     elif attack == "control":
         first = {"type": "Experimental", "params": {"strategy": target}}
     else:
