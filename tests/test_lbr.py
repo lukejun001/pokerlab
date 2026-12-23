@@ -68,6 +68,24 @@ def test_lbr_shadow_reproduces_the_targets_ranges():
     assert lbr.stats["broken_hands"] == 0, lbr.last_error
 
 
+def test_odd_bets_are_solved_with_their_real_size():
+    """Against bets of twice the pot the target puts that very size into the tree it reads the bettor's range from."""
+    hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": dict(FAST, exact_sizes=True)})
+    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "extra_sizes": (2.0,)})
+    seen, apply = [], hero.strategy._apply
+
+    def record(spot, node, idx, actor):
+        if actor != hero.strategy.post_player[hero.strategy.me]:
+            seen.append((spot.tree.nodes[node].amounts[idx], spot.tree.nodes[node].actions[idx]))
+        apply(spot, node, idx, actor)
+
+    hero.strategy._apply = record
+    play(hero, lbr, 6)
+    assert hero.strategy.stats["exact_sizes"] > 0 and hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error
+    assert hero.strategy.stats["translated"] == 0
+    assert seen
+
+
 def test_lbr_plays_against_exploit_and_with_preflop_calls():
     for target, preflop in (("exploit", "target"), ("gto", "call")):
         hero = create_agent("Experimental", "Hero", 5, {"strategy": target, "strategy_params": FAST})
