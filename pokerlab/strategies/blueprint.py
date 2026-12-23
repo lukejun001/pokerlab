@@ -8,7 +8,9 @@ played by ``EquityStrategy``, and ``stats`` counts why.
 
 With ``search=true`` pots that are heads-up from the flop on are solved while
 playing, by ``GTOStrategy``, from the ranges with which the blueprint brings
-both players to the flop. ``solver`` passes options to that solver.
+both players to the flop. ``solver`` passes options to that solver. With
+``exploit=true`` that solver is ``ExploitStrategy``: it also leans toward each
+opponent's observed tendencies, more so the longer it has watched them.
 
     blueprint?path=results/blueprint_3p.npz
 """
@@ -29,6 +31,7 @@ from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.blueprint import CALL, FOLD, RAISE, Tree
 from pokerlab.solver.ranges import combo_index
 from pokerlab.strategies.base import Strategy
+from pokerlab.strategies.exploit import ExploitStrategy
 from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
 from pokerlab.strategies.heuristic import EquityStrategy
 
@@ -169,7 +172,8 @@ class BlueprintStrategy(Strategy):
     name = "blueprint"
 
     def __init__(self, seed: int | str = 0, path: str = "results/blueprint_3p.npz", min_probability: float = 0.04,
-                 postflop: bool = True, search: bool = False, solver: dict | None = None) -> None:
+                 postflop: bool = True, search: bool = False, exploit: bool = False,
+                 solver: dict | None = None) -> None:
         super().__init__(seed)
         self.blueprint = load_blueprint(str(path))
         self.min_probability = min_probability  # rarer actions are mostly training noise
@@ -178,10 +182,16 @@ class BlueprintStrategy(Strategy):
         self.fallback.rng = self.rng
         self.stats: Counter = Counter()
         self.search = None
-        if search:
-            self.search = GTOStrategy(seed=f"{seed}-search", multiway_pots=True, **(solver or {}))
+        if search or exploit:
+            kind = ExploitStrategy if exploit else GTOStrategy
+            self.search = kind(seed=f"{seed}-search", multiway_pots=True, **(solver or {}))
             self.search.preflop_range = lambda obs, seat: Line(self.blueprint, obs, preflop=True).preflop_range(seat)
             self.search.stats = self.stats
+
+    def observe_hand(self, record) -> None:
+        self.fallback.observe_hand(record)
+        if self.search:
+            self.search.observe_hand(record)
 
     def take_correction(self) -> float:
         return self.search.take_correction() if self.search else 0.0
