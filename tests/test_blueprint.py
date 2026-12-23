@@ -95,6 +95,11 @@ def test_attacker_finds_the_best_response(boards, tmp_path):
         mean, _ = attacker.winnings(400_000, 2)
         return attacker, mean
 
+    trainer.checkpoint(tmp_path / "state.npz")
+    warm = Attacker(path, boards)
+    warm.start_from(tmp_path / "state.npz", batches=15)
+    assert warm.batches == 15 and np.allclose(warm.regrets, trainer.regrets / 2)
+
     _, mean = attack()
     assert 0 <= mean[4] + mean[5] < 0.03  # the two seats' values cancel, so the sum is what deviating gains
 

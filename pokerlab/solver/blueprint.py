@@ -449,7 +449,8 @@ class Attacker(Trainer):
 
     Each seat trains against five players who never deviate from the blueprint, so the seats
     do not affect each other. It starts out playing the blueprint itself (``prior`` big blinds of
-    regret), so spots it rarely reaches cost it nothing. ``floor`` is the player's
+    regret), but a few noisy deals outweigh that in rare spots, so a short run loses to the blueprint.
+    ``start_from`` the blueprint's own checkpoint avoids most of it. ``floor`` is the player's
     ``min_probability``: the blueprint is attacked as it is played.
     """
 
@@ -465,6 +466,15 @@ class Attacker(Trainer):
         _drop_rare(target, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, floor)
         self.target, self.sums = target, np.empty(0, np.float32)
         np.multiply(target, np.float32(prior / 255), out=self.regrets)
+
+    def start_from(self, checkpoint: Path, batches: int = 100) -> None:
+        """Begin with the regrets of the blueprint's training, counted as this many batches: they already say
+        what each action is worth against nearly the same opponents."""
+        with np.load(checkpoint) as f:
+            if len(f["regrets"]) != self.entries:
+                raise ValueError(f"{checkpoint} was trained on a different game")
+            self.batches = min(batches, int(f["batches"]))
+            np.multiply(f["regrets"], np.float32(self.batches / int(f["batches"])), out=self.regrets)
 
     def _rivals(self) -> np.ndarray:
         return self.target
@@ -523,12 +533,15 @@ def main() -> None:
     parser.add_argument("--runouts", type=int, default=20)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--attack", type=Path, help="train a best response to this blueprint instead")
+    parser.add_argument("--start", type=Path, help="with --attack: the checkpoint of the blueprint's training")
     parser.add_argument("--checkpoint", type=Path, help="keep the training state here and continue from it if it exists")
     args = parser.parse_args()
     t = time.time()
     trainer = Attacker(args.attack, None) if args.attack else Trainer(GameSpec(max_players=args.max_players), None)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
+    elif args.attack and args.start:
+        trainer.start_from(args.start)
     trainer.boards = Boards.sample(args.flops, args.runouts, seed=5 + trainer.batches)  # new boards every session
     print(f"{len(trainer.tree.player):,} nodes, {trainer.entries:,} entries, set up in {time.time() - t:.0f}s", flush=True)
 
