@@ -40,6 +40,8 @@ class Blueprint:
     """A stored average strategy and its tree."""
 
     def __init__(self, path: str | Path) -> None:
+        if not Path(path).exists():
+            raise FileNotFoundError(f"no blueprint at {path}; train one with python -m pokerlab.solver.blueprint --out {path}")
         with np.load(path) as f:
             self.spec = json.loads(str(f["spec"]))
             self.buckets = tuple(int(x) for x in f["buckets"])
