@@ -17,6 +17,12 @@ this has no equilibrium guarantee.
 Threads share the regret tables without locks; the rare lost update is noise.
 
 Train with ``python -m pokerlab.solver.blueprint --minutes 60 --out FILE``.
+
+``--attack BLUEPRINT`` trains an attacker instead: every seat learns, on its own,
+the best response to five players who keep playing that finished blueprint. What
+it wins shows how far the blueprint is from an equilibrium of the simplified
+game (at least that far: the attacker sees the same groups of hands and bet
+sizes, and is not trained to the end). ``blueprint?path=FILE`` plays it.
 """
 
 from __future__ import annotations
@@ -271,9 +277,12 @@ def _match(table, at, n, probs):
 
 
 @njit(nogil=True)
-def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength, work, depth):
+def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, rivals, bucket, strength,
+          work, depth):
     """Value of node ``i`` for ``p``, who tries every action; the others sample from their strategy.
 
+    ``rivals`` is the table the others play: the regrets themselves in self-play, a fixed strategy when training
+    an attacker, whose ``sums`` are empty (against fixed opponents the regrets alone find the best response).
     ``work[depth]`` holds this node's probabilities and values (allocating them here would dominate the cost)."""
     if not (live[i] >> p) & 1:
         return -paid[i, p]
@@ -282,10 +291,11 @@ def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets
         n = count[i]
         at = offset[i] + np.int64(bucket[street[i], q]) * n
         probs = work[depth, 0]
-        _match(regrets, at, n, probs)
+        _match(rivals, at, n, probs)
         x, chosen = np.random.random(), n - 1
-        for a in range(n):
-            sums[at + a] += probs[a]
+        if len(sums):
+            for a in range(n):
+                sums[at + a] += probs[a]
         for a in range(n):
             x -= probs[a]
             if x < 0:
@@ -302,7 +312,7 @@ def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets
     mean = np.float32(0)
     for a in range(n):
         values[a] = _walk(child[start[i] + a], p, player, street, live, paid, start, count, child, offset,
-                          regrets, sums, bucket, strength, work, depth + 1)
+                          regrets, sums, rivals, bucket, strength, work, depth + 1)
         mean += probs[a] * values[a]
     for a in range(n):
         regrets[at + a] += values[a] - mean
@@ -310,7 +320,7 @@ def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets
 
 
 @njit(nogil=True)
-def _train(seed, deals, seats, player, street, live, paid, start, count, child, offset, regrets, sums,
+def _train(seed, deals, seats, player, street, live, paid, start, count, child, offset, regrets, sums, rivals,
            cards, flop, pre_b, flop_b, turn_b, river_b):
     np.random.seed(seed)
     bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
@@ -318,8 +328,8 @@ def _train(seed, deals, seats, player, street, live, paid, start, count, child, 
     for _ in range(deals):
         _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength)
         for p in seats:
-            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, bucket, strength,
-                  work, 0)
+            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, rivals,
+                  bucket, strength, work, 0)
 
 
 @njit(cache=True, nogil=True)
@@ -368,6 +378,9 @@ class Trainer:
         b = self.boards
         return b.cards, b.flop, ab.preflop_buckets(), b.flop_buckets, b.turn_buckets, b.river_buckets
 
+    def _rivals(self) -> np.ndarray:
+        return self.regrets
+
     def batch(self, deals: int, threads: int) -> None:
         """``deals`` deals, then the discount that makes later batches count linearly more."""
         self.batches += 1
@@ -376,7 +389,7 @@ class Trainer:
 
         def work(k):
             _train(self.seed * 1_000_003 + self.batches * 1009 + k, share, seats, *self._tree(), self.offset,
-                   self.regrets, self.sums, *self._cards())
+                   self.regrets, self.sums, self._rivals(), *self._cards())
 
         with ThreadPoolExecutor(threads) as pool:
             list(pool.map(work, range(threads)))
@@ -399,14 +412,18 @@ class Trainer:
         mean = sum(x[0] for x in parts) / n
         return mean, 1.96 * np.sqrt(np.maximum(sum(x[1] for x in parts) / n - mean ** 2, 0) / n)
 
+    def _result(self) -> np.ndarray:
+        """The table that holds the finished strategy."""
+        return self.sums
+
     def strategy(self, node: int) -> np.ndarray:
-        """Average strategy at a node, ``(buckets, actions)``."""
-        return average(self.sums, self.offset[node], self.buckets[self.tree.street[node]], self.tree.count[node])
+        """Finished strategy at a node, ``(buckets, actions)``."""
+        return average(self._result(), self.offset[node], self.buckets[self.tree.street[node]], self.tree.count[node])
 
     def save(self, path: Path) -> None:
         """The average strategy, one byte per probability."""
         out = np.empty(self.entries, np.uint8)
-        _pack(self.sums, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, out)
+        _pack(self._result(), self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, out)
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(path, probs=out, spec=json.dumps(asdict(self.spec)), buckets=np.array(self.buckets),
                             deals=self.deals, **{k: getattr(self.tree, k) for k in Tree.FIELDS})
@@ -427,6 +444,57 @@ class Trainer:
             self.batches, self.deals = int(f["batches"]), int(f["deals"])
 
 
+class Attacker(Trainer):
+    """Best response to a finished blueprint, learned for all six seats at once.
+
+    Each seat trains against five players who never deviate from the blueprint, so the seats
+    do not affect each other. It starts out playing the blueprint itself (``prior`` big blinds of
+    regret), so spots it rarely reaches cost it nothing. ``floor`` is the player's
+    ``min_probability``: the blueprint is attacked as it is played.
+    """
+
+    def __init__(self, path: str | Path, boards: Boards | None, seed: int = 0, floor: float = 0.04,
+                 prior: float = 1.0) -> None:
+        with np.load(path) as f:
+            spec, target = json.loads(str(f["spec"])), f["probs"]
+        for name in ("heads_up", "multiway"):
+            spec[name] = tuple(Sizes(tuple(s["bets"]), tuple(s["raises"]), s["limit"]) for s in spec[name])
+        super().__init__(GameSpec(**{**spec, "seats": tuple(spec["seats"])}), boards, seed)
+        if len(target) != self.entries:
+            raise ValueError(f"{path}: the strategy does not fit its tree")
+        _drop_rare(target, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, floor)
+        self.target, self.sums = target, np.empty(0, np.float32)
+        np.multiply(target, np.float32(prior / 255), out=self.regrets)
+
+    def _rivals(self) -> np.ndarray:
+        return self.target
+
+    def _result(self) -> np.ndarray:
+        return self.regrets
+
+    def winnings(self, deals: int, threads: int, seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
+        """What the attacker wins from each seat in big blinds a deal, and the 95% errors."""
+        mean, error = np.zeros(N), np.zeros(N)
+        target, mine = self.target.astype(np.float32), self.regrets
+        for p in self.spec.seats:
+            m, e = self.play([mine if q == p else target for q in range(N)], deals, threads, seed + p)
+            mean[p], error[p] = m[p], e[p]
+        return mean, error
+
+
+@njit(cache=True)
+def _drop_rare(table, offset, buckets, count, floor):
+    for i in range(len(offset)):
+        n = count[i]
+        for b in range(buckets[i] if n else 0):
+            at, total = offset[i] + b * n, 0
+            for a in range(n):
+                total += table[at + a]
+            for a in range(n):
+                if table[at + a] < floor * total:
+                    table[at + a] = 0
+
+
 @njit(cache=True)
 def _pack(sums, offset, buckets, count, out):
     probs = np.empty(4, np.float32)
@@ -440,7 +508,7 @@ def _pack(sums, offset, buckets, count, out):
 
 
 def average(table: np.ndarray, at: int, buckets: int, actions: int) -> np.ndarray:
-    x = table[at:at + buckets * actions].reshape(buckets, actions).astype(float)
+    x = np.maximum(table[at:at + buckets * actions].reshape(buckets, actions).astype(float), 0)
     total = x.sum(axis=1, keepdims=True)
     return np.where(total > 0, x / np.maximum(total, 1e-12), 1.0 / actions)
 
@@ -454,10 +522,11 @@ def main() -> None:
     parser.add_argument("--flops", type=int, default=1500)
     parser.add_argument("--runouts", type=int, default=20)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--attack", type=Path, help="train a best response to this blueprint instead")
     parser.add_argument("--checkpoint", type=Path, help="keep the training state here and continue from it if it exists")
     args = parser.parse_args()
     t = time.time()
-    trainer = Trainer(GameSpec(max_players=args.max_players), None)
+    trainer = Attacker(args.attack, None) if args.attack else Trainer(GameSpec(max_players=args.max_players), None)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
     trainer.boards = Boards.sample(args.flops, args.runouts, seed=5 + trainer.batches)  # new boards every session

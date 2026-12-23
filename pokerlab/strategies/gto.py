@@ -181,7 +181,7 @@ class GTOStrategy(Strategy):
         """
         self._shadow = True
         if obs.hand_id != self._hand_id:
-            self._new_hand(obs, seat)
+            (self._new_hand if obs.num_players == 2 else self._new_multiway_hand)(obs, seat)
         self._process(obs)
 
     def take_correction(self) -> float:
@@ -229,13 +229,13 @@ class GTOStrategy(Strategy):
         return (obs.street > Street.PREFLOP and obs.opponents_in_hand == 1
                 and not any(a.type is ActionType.FOLD and a.street > Street.PREFLOP for a in obs.history))
 
-    def _new_multiway_hand(self, obs: Observation) -> None:
+    def _new_multiway_hand(self, obs: Observation, seat: int | None = None) -> None:
         """Set up postflop solving at a multiway table (called at our first postflop decision)."""
         self._hand_id = obs.hand_id
         self._broken = False
         self.stats["multiway_solved_hands"] += 1
-        self.me = obs.seat
-        self.villain = next(s for s, alive in enumerate(obs.in_hand) if alive and s != obs.seat)
+        self.me = obs.seat if seat is None else seat
+        self.villain = next(s for s, alive in enumerate(obs.in_hand) if alive and s != self.me)
         self.big_blind = obs.big_blind
         size = len(obs.stacks)
         self.order = tuple(sorted((self.me, self.villain), key=lambda s: (s - obs.button_seat - 1) % size))

@@ -39,6 +39,13 @@ them. It is a stronger attacker, at the cost of one more solve per turn.
 Preflop, LBR plays the target's own preflop solution for its seat (``preflop:
 target``), so the measurement is of the postflop play, or calls/checks with
 every hand (``preflop: call``) as in the paper's LBR variants.
+
+With three to six players the target must solve pots live (``exploit``,
+``blueprint?exploit=true`` or ``blueprint?search=true``). LBR then attacks the
+pots that are heads-up on the flop, the ones the target solves; before the flop
+and in bigger pots it plays the target's blueprint, or the blueprint at
+``attacker``: a best response trained with ``solver.blueprint --attack``. The
+other seats are all taken to play the target's strategy.
 """
 
 from __future__ import annotations
@@ -57,6 +64,7 @@ from pokerlab.solver.lookahead import LookaheadSolver
 from pokerlab.solver.ranges import card_mask, combo_index, equity_matrices
 from pokerlab.solver.street import DECISION
 from pokerlab.strategies.base import load_strategy
+from pokerlab.strategies.blueprint import BlueprintStrategy
 from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
 
 BETS = ("bet", "raise")
@@ -76,11 +84,15 @@ class LBRAgent(Agent):
         equity_samples: int = 40,
         deep: bool = False,
         deep_iterations: int = 40,
+        attacker: str | None = None,
     ) -> None:
         super().__init__(agent_id, seed, target=target, target_params=target_params, preflop=preflop,
                          extra_sizes=extra_sizes, equity_samples=equity_samples, deep=deep,
-                         deep_iterations=deep_iterations)
+                         deep_iterations=deep_iterations, attacker=attacker)
         self.shadow = load_strategy(target, seed=f"{seed}-shadow", **(target_params or {}))
+        self._copy = self.shadow  # the whole target; ``shadow`` is the part of it that solves
+        if isinstance(self.shadow, BlueprintStrategy) and self.shadow.search:
+            self.shadow = self.shadow.search
         if not isinstance(self.shadow, GTOStrategy):
             raise TypeError(f"LBR needs a solver-based target ('gto', 'exploit'), not {target!r}")
         if preflop not in ("target", "call"):
@@ -90,6 +102,8 @@ class LBRAgent(Agent):
         self.equity_samples = equity_samples
         self.deep = deep
         self.deep_iterations = deep_iterations
+        self._attacker, self._table_seed = attacker, f"{seed}-table"
+        self._table: BlueprintStrategy | None = None  # what we play outside the pots we attack, once at a full table
         self._river_plan: tuple | None = None  # (spot, its solver with the river attached)
         self.stats: Counter = Counter()
         self.last_error: str | None = None
@@ -100,11 +114,13 @@ class LBRAgent(Agent):
     # --- entry points ----------------------------------------------------------
 
     def act(self, obs: Observation) -> Action:
-        if obs.num_players != 2 or self._broken_hand == obs.hand_id:
+        if self._broken_hand == obs.hand_id:
             return check_or_call(obs)
         self._seat[obs.hand_id] = obs.seat
+        if obs.num_players != 2 and not self._attackable(obs):
+            return self._table.decide(obs) if self._table else check_or_call(obs)
         try:
-            target_seat = next(s for s in obs.seat_positions if s != obs.seat)
+            target_seat = self._target_seat(obs)
             self.shadow.track(obs, target_seat)
             if obs.street == Street.PREFLOP:
                 return self._preflop(obs)
@@ -115,8 +131,27 @@ class LBRAgent(Agent):
             self.last_error = f"{type(exc).__name__}: {exc}"
             return check_or_call(obs)
 
+    def _attackable(self, obs: Observation) -> bool:
+        """At a full table: whether the target solves this pot live."""
+        if self._table is None and 3 <= obs.num_players <= 6:
+            whole = self._copy if isinstance(self._copy, BlueprintStrategy) else getattr(
+                self._copy, "_blueprint", lambda players: None)(obs.num_players)
+            if whole is None:
+                raise TypeError("with three to six players LBR needs a target that plays the blueprint and solves live")
+            self.shadow = whole.search
+            path = {"path": self._attacker} if self._attacker else {}
+            self._table = BlueprintStrategy(seed=self._table_seed, **path)
+            self._table.stats = Counter()  # its counts would mix with the net:/hands: ones
+        return self._table is not None and self._table._near_solved_depth(obs) and self.shadow._heads_up_pot(obs)
+
+    @staticmethod
+    def _target_seat(obs: Observation) -> int:
+        return next(s for s in obs.seat_positions if s != obs.seat and obs.in_hand[s])
+
     def observe_hand(self, record: PublicHandRecord) -> None:
-        self.shadow.observe_hand(record)
+        self._copy.observe_hand(record)
+        if self._table:
+            self._table.observe_hand(record)
         seat = self._seat.pop(record.hand_id, None)
         tags = self._tags.pop(record.hand_id, set()) or {"no_postflop_decision"}
         if seat is None or seat not in record.net:
@@ -176,7 +211,7 @@ class LBRAgent(Agent):
             mass = float(w[cols] @ valid)
             return float(w[cols] @ equity) / mass if mass > 0 else 0.5
 
-        target_seat = next(s for s in obs.seat_positions if s != obs.seat)
+        target_seat = self._target_seat(obs)
         pot, to_call = obs.pot, obs.to_call
         my_bet, opp_bet = obs.bets[obs.seat], obs.bets[target_seat]
         my_stack, opp_stack = obs.stack, obs.stacks[target_seat]

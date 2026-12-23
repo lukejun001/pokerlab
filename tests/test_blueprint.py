@@ -2,8 +2,10 @@ import numpy as np
 import pytest
 
 from pokerlab.solver import abstraction as ab
-from pokerlab.solver.blueprint import CALL, FOLD, FOLDED_OUT, RAISE, SHOWDOWN, Boards, GameSpec, Trainer, Tree
+from pokerlab.solver.blueprint import (CALL, FOLD, FOLDED_OUT, RAISE, SHOWDOWN, Attacker, Boards, GameSpec, Trainer,
+                                       Tree)
 from pokerlab.solver.compiled import strengths
+from pokerlab.solver.preflop import CLASSES, class_equity, pair_counts
 from pokerlab.solver.ranges import COMBOS, combo_index
 
 
@@ -74,6 +76,50 @@ def test_push_fold_matches_the_known_equilibrium(boards):
     jam = trainer.tree.child[trainer.tree.start[0] + 1]
     assert share(0) == pytest.approx(0.583, abs=0.03)
     assert share(jam) == pytest.approx(0.374, abs=0.03)
+
+
+def test_attacker_finds_the_best_response(boards, tmp_path):
+    """Push or fold at 10 big blinds: hardly anything to win from the equilibrium, everything from a bad strategy."""
+    trainer = Trainer(GameSpec(stack=10, seats=(4, 5), preflop_jam_only=True), boards)
+    for _ in range(30):
+        trainer.batch(100_000, 2)
+    path = tmp_path / "target.npz"
+    trainer.save(path)
+
+    def attack(spoil=None):
+        attacker = Attacker(path, boards)
+        if spoil:
+            spoil(attacker)
+        for _ in range(20):
+            attacker.batch(100_000, 2)
+        mean, _ = attacker.winnings(400_000, 2)
+        return attacker, mean
+
+    _, mean = attack()
+    assert 0 <= mean[4] + mean[5] < 0.03  # the two seats' values cancel, so the sum is what deviating gains
+
+    jam = trainer.tree.child[trainer.tree.start[0] + 1]
+
+    def always(node, action):
+        def spoil(attacker):
+            table = attacker.target[attacker.offset[node]:][:169 * 2].reshape(-1, 2)
+            table[:] = 0
+            table[:, action] = 255
+        return spoil
+
+    attacker, mean = attack(always(jam, 0))  # the big blind folds to every all-in: go all-in every time
+    assert mean[4] == pytest.approx(1, abs=0.002)
+    assert attacker.strategy(0)[:, 1].min() > 0.99
+
+    attacker, mean = attack(always(0, 1))  # the small blind goes all-in blind: call with 45% equity or more
+    calls = attacker.strategy(jam)[:, 1]
+    hand = lambda name: calls[CLASSES.index(name)]
+    assert min(hand(x) for x in ("22", "A2o", "K2o", "Q5o", "J9o")) > 0.9
+    assert max(hand(x) for x in ("32o", "72o", "83o", "93o")) < 0.1
+    counts = pair_counts()  # class against class, without shared cards
+    equity = (class_equity() * counts).sum(axis=1) / counts.sum(axis=1)
+    value = (np.maximum(-1, 20 * equity - 10) * counts.sum(axis=1)).sum() / counts.sum()
+    assert mean[5] == pytest.approx(value, abs=0.05)
 
 
 def test_training_continues_from_a_checkpoint(boards, tmp_path):
