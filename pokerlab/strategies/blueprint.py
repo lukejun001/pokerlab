@@ -4,7 +4,8 @@ The real hand is followed through the blueprint's betting tree. Bets are
 compared as fractions of the pot; a size the tree does not have becomes the
 nearest one it has (by the pseudo-harmonic rule). Where the tree has nothing
 similar (more players than it allows, or one raise too many) the hand is
-played by ``EquityStrategy``, and ``stats`` counts why.
+played by ``EquityStrategy``, and ``stats`` counts why. Hands with stacks far
+from the solved 100 big blinds are left to it altogether.
 
 With ``search=true`` pots that are heads-up from the flop on are solved while
 playing, by ``GTOStrategy``, from the ranges with which the blueprint brings
@@ -12,7 +13,8 @@ both players to the flop. ``solver`` passes options to that solver. With
 ``exploit=true`` that solver is ``ExploitStrategy``: it also leans toward each
 opponent's observed tendencies, more so the longer it has watched them.
 
-    blueprint?path=results/blueprint_3p.npz
+    blueprint?exploit=true
+    blueprint?path=results/my_blueprint.npz
 """
 
 from __future__ import annotations
@@ -70,6 +72,9 @@ class Blueprint:
         paid = self.tree.paid[node]
         level = paid.max()
         return float((self.tree.to[edge] - level) / (paid.sum() + level - paid[self.tree.player[node]]))
+
+
+DEFAULT = Path(__file__).parent.parent / "solver" / "data" / "blueprint_100.npz"
 
 
 @lru_cache(maxsize=4)
@@ -173,7 +178,7 @@ class Line:
 class BlueprintStrategy(Strategy):
     name = "blueprint"
 
-    def __init__(self, seed: int | str = 0, path: str = "results/blueprint_3p.npz", min_probability: float = 0.04,
+    def __init__(self, seed: int | str = 0, path: str | Path = DEFAULT, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool = False,
                  solver: dict | None = None) -> None:
         super().__init__(seed)
@@ -183,10 +188,12 @@ class BlueprintStrategy(Strategy):
         self.fallback = EquityStrategy(seed=seed)
         self.fallback.rng = self.rng
         self.stats: Counter = Counter()
+        self._hand: tuple[int, bool] = (-1, False)  # (hand, whether its stacks are near the solved depth)
         self.search = None
         if search or exploit:
             kind = ExploitStrategy if exploit else GTOStrategy
-            self.search = kind(seed=f"{seed}-search", multiway_pots=True, **(solver or {}))
+            options = {"blueprint": False} if exploit else {}  # it only solves here; this class plays the table
+            self.search = kind(seed=f"{seed}-search", multiway_pots=True, **options, **(solver or {}))
             self.search.preflop_range = lambda obs, seat: Line(self.blueprint, obs, preflop=True).preflop_range(seat)
             self.search.stats = self.stats
 
@@ -198,7 +205,18 @@ class BlueprintStrategy(Strategy):
     def take_correction(self) -> float:
         return self.search.take_correction() if self.search else 0.0
 
+    def _near_solved_depth(self, obs: Observation) -> bool:
+        if obs.hand_id != self._hand[0]:  # our first decision, always before the flop
+            rivals = [obs.stacks[s] + obs.bets[s] for s in obs.seat_positions if s != obs.seat and obs.in_hand[s]]
+            depth = min(obs.stacks[obs.seat] + obs.bets[obs.seat], max(rivals)) / obs.big_blind
+            self._hand = (obs.hand_id, 0.6 < depth / self.blueprint.spec["stack"] < 1.7)
+        return self._hand[1]
+
     def decide(self, obs: Observation) -> Action:
+        if not self._near_solved_depth(obs):
+            self.stats["decisions"] += 1
+            self.stats["fallback: stack depth"] += 1
+            return self.fallback.decide(obs)
         if self.search and self.search._heads_up_pot(obs):
             return self.search.decide(obs)
         self.stats["decisions"] += 1

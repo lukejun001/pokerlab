@@ -184,3 +184,23 @@ def test_exploit_learns_and_locks_at_a_full_table():
     assert s.stats["fallback_hands"] == 0, s.last_error
     assert s.model.players["seat1"].hands == 60
     assert s.stats["multiway_solved_hands"] > 0 and s.stats["locked_solves"] > 0
+
+
+@pytest.mark.parametrize("stack, solved", [(100, True), (30, False)])
+def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {
+        "postflop_iterations": 10, "turn_lookahead": False, "flop_model": False}})
+    agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
+    for hand in range(40):
+        result = play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6,
+                           stacks=dict.fromkeys(range(6), stack * game.big_blind), game=game, rake_function=rake,
+                           deck_rng=random.Random(f"bp-{hand}"), hand_id=hand, strict=True)
+        hero.observe_hand(result.public_record())
+    s = hero.strategy.stats
+    assert s["fallback_hands"] == 0
+    assert (s["blueprint preflop"] > 30) == solved and (s["locked_solves"] > 0) == solved
+    assert (s["fallback: stack depth"] > 30) == (not solved)
+    assert hero.strategy._table.search.model.players["seat1"].hands == 40
