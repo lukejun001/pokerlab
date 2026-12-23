@@ -186,7 +186,7 @@ def test_exploit_learns_and_locks_at_a_full_table():
     assert s.stats["multiway_solved_hands"] > 0 and s.stats["locked_solves"] > 0
 
 
-@pytest.mark.parametrize("stack, solved", [(100, True), (30, False)])
+@pytest.mark.parametrize("stack, solved", [(100, True), (10, True), (400, False)])
 def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
@@ -204,3 +204,25 @@ def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
     assert (s["blueprint preflop"] > 30) == solved and (s["locked_solves"] > 0) == solved
     assert (s["fallback: stack depth"] > 30) == (not solved)
     assert hero.strategy._table.search.model.players["seat1"].hands == 40
+
+
+@pytest.mark.parametrize("stacks, solved", [
+    ([100] * 6, 100), ([9] * 6, 10), ([4] * 6, 10), ([400] * 6, None),
+    ([9, 100, 100, 100, 100, 100], 10),  # we are short
+    ([100, 9, 100, 100, 100, 100], 100),  # one short player among deep ones still to act
+    ([100, 9, 9, 9, 9, 9], 10),  # we cover everyone
+])
+def test_blueprint_is_chosen_by_the_effective_stack(stacks, solved):
+    strategy = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint"}).strategy
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, seen = config.game_info(), []
+    original = strategy.decide
+    strategy.decide = lambda obs: seen.append((strategy._near_solved_depth(obs), strategy.blueprint.spec["stack"])) or original(obs)
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint"})
+    hero.strategy = strategy
+    agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
+    play_hand(agents=agents, seats=list(range(6)), button_seat=3, stacks={s: x * game.big_blind for s, x in enumerate(stacks)},
+              game=game, rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random("depth"), hand_id=1, strict=True)
+    near, depth = seen[0]  # under the gun, first to act
+    assert (depth if near else None) == solved
