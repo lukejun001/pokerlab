@@ -207,7 +207,7 @@ def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
 
 
 @pytest.mark.parametrize("stacks, solved", [
-    ([100] * 6, 100), ([9] * 6, 10), ([4] * 6, 10), ([400] * 6, None),
+    ([100] * 6, 100), ([25] * 6, 20), ([9] * 6, 10), ([4] * 6, 10), ([400] * 6, None),
     ([9, 100, 100, 100, 100, 100], 10),  # we are short
     ([100, 9, 100, 100, 100, 100], 100),  # one short player among deep ones still to act
     ([100, 9, 9, 9, 9, 9], 10),  # we cover everyone
