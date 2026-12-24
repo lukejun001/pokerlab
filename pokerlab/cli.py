@@ -279,6 +279,38 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_attack(args: argparse.Namespace) -> int:
+    import json
+
+    from pokerlab.agents.sparring import ATTACKS, attack_lineup
+    from pokerlab.simulation.configurations import SimulationConfig
+
+    attacks = [a.strip() for a in args.attacks.split(",")] if args.attacks else [
+        a for a in ATTACKS if args.attacker or a != "trained"]
+    rows = []
+    print(f"One attacker against {args.players - 1} copies of {args.target!r}: {args.deals:,} deals "
+          f"({args.players * args.deals:,} hands) per attack, 100bb, no rake", file=sys.stderr)
+    for attack in attacks:
+        config = SimulationConfig(
+            name=f"attack_{attack}", hands=args.deals, seed=args.seed, players=args.players, starting_stack_bb=100,
+            rake={"percentage": 0.0, "cap": None}, duplicate=True, luck_adjust=True, chunk_size=args.chunk_size,
+            workers=args.workers, chunk_timeout_s=24 * 3600,
+            lineup=attack_lineup(args.target, attack, args.attacker, args.players))
+        result = run_batch(config, progress=args.progress)
+        won = result.stats.agents["Attacker"].summary(config.big_blind)
+        rows.append({"target": args.target, "attack": attack, "hands": won["hands"], "raw_bb100": won["net_bb100"],
+                     "raw_ci95": 1.96 * won["bb100_std_error"], "bb100": won["adjusted_bb100"],
+                     "ci95": 1.96 * won["adjusted_bb100_std_error"], "seconds": result.elapsed,
+                     "diagnostics": result.diagnostics})
+        print(f"{attack:<10} wins {rows[-1]['bb100']:+7.1f} +/- {rows[-1]['ci95']:5.1f} bb/100 from {args.target}")
+        for line in tactic_breakdown(result.diagnostics.get("Attacker", {}), config.big_blind):
+            print(line)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    return 0
+
+
 def cmd_slumbot(args: argparse.Namespace) -> int:
     import json
 
@@ -371,6 +403,20 @@ def main(argv: list[str] | None = None) -> int:
                        help="seconds a chunk may run before the run is declared stalled")
     bench.add_argument("--out", help="results JSON; saved after every match, and an existing file is resumed")
     bench.set_defaults(func=cmd_bench)
+
+    att = sub.add_parser("attack", help="measure how much an attacker wins from a strategy at a full table")
+    att.add_argument("--target", default="exploit", help="the strategy under attack (it must play the blueprint)")
+    att.add_argument("--attacker", help="best response trained with `python -m pokerlab.solver.blueprint --attack`")
+    att.add_argument("--attacks", help="comma-separated: trained (that file), lbr (it, plus a local best response where "
+                                       "the target solves live), sizes (lbr, plus odd preflop raises), control (the target itself); default: all that can run")
+    att.add_argument("--players", type=int, default=6, choices=range(3, 7))
+    att.add_argument("--deals", type=int, default=300, help="deals per attack (each is played once from every seat)")
+    att.add_argument("--chunk-size", type=int, default=100, help="deals after which everyone's memory is cleared")
+    att.add_argument("--workers", type=int, default=0)
+    att.add_argument("--seed", type=int, default=2028)
+    att.add_argument("--progress", action="store_true", help="show hands done and ETA")
+    att.add_argument("--out", help="results JSON, saved after every attack")
+    att.set_defaults(func=cmd_attack)
 
     slum = sub.add_parser("slumbot", help="benchmark a strategy against Slumbot's public heads-up API")
     slum.add_argument("--hands", type=int, default=100)

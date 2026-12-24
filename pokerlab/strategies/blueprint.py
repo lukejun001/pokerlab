@@ -4,8 +4,18 @@ The real hand is followed through the blueprint's betting tree. Bets are
 compared as fractions of the pot; a size the tree does not have becomes the
 nearest one it has (by the pseudo-harmonic rule). Where the tree has nothing
 similar (more players than it allows, or one raise too many) the hand is
-played by ``EquityStrategy``, and ``stats`` counts why. Hands with stacks far
-from the solved 100 big blinds are left to it altogether.
+played by ``EquityStrategy``, and ``stats`` counts why.
+
+There is a blueprint for each of several stack depths (``data/blueprint_*``).
+Every decision uses the one nearest to the effective stack: the smaller of ours
+and the deepest one against us in the pot. Hands far from
+every solved depth are left to ``EquityStrategy``. With ``path`` only that file
+is used.
+
+A preflop raise far from every solved size (``SIMILAR``) is not translated: the
+hand is solved again from that raise on with the real sizes and stacks
+(``solver.resolve``; ``resolve=false`` turns that off). An unusual bet after the
+flop leaves a pot with three or more players to ``EquityStrategy``.
 
 With ``search=true`` pots that are heads-up from the flop on are solved while
 playing, by ``GTOStrategy``, from the ranges with which the blueprint brings
@@ -26,12 +36,13 @@ from pathlib import Path
 
 import numpy as np
 
-from pokerlab.agents.heuristics import all_in, bet_pot_fraction, check_or_call, check_or_fold
+from pokerlab.agents.heuristics import all_in, bet_pot_fraction, check_or_call, check_or_fold, raise_to
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.blueprint import CALL, FOLD, RAISE, Tree
 from pokerlab.solver.ranges import combo_index
+from pokerlab.solver.resolve import Hand, Plan, resolve
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.exploit import ExploitStrategy
 from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
@@ -50,6 +61,7 @@ class Blueprint:
             self.deals = int(f["deals"])
             self.probs = f["probs"]
             self.tree = Tree(**{k: f[k] for k in Tree.FIELDS})
+        self.plans: dict[Hand, Plan | None] = {}  # hands solved with their real preflop sizes, for all its players
         self.offset, entries = self.tree.offsets(self.buckets)
         if entries != len(self.probs):
             raise ValueError(f"{path}: the strategy does not fit its tree")
@@ -74,12 +86,36 @@ class Blueprint:
         return float((self.tree.to[edge] - level) / (paid.sum() + level - paid[self.tree.player[node]]))
 
 
-DEFAULT = Path(__file__).parent.parent / "solver" / "data" / "blueprint_100.npz"
+SIMILAR = 1.6  # a raise this many times bigger or smaller than the solved one is not answered like it
+DATA = Path(__file__).parent.parent / "solver" / "data"
+DEFAULT = DATA / "blueprint_100.npz"
 
 
 @lru_cache(maxsize=4)
 def load_blueprint(path: str) -> Blueprint:
     return Blueprint(path)
+
+
+@lru_cache(maxsize=1)
+def library() -> dict[float, str]:
+    """The packaged blueprints by stack depth in big blinds."""
+    return {float(p.stem.split("_")[1]): str(p) for p in DATA.glob("blueprint_*.npz")}
+
+
+def committed(obs: Observation) -> dict[int, float]:
+    """Chips each seat has put in over the whole hand."""
+    seats = sorted(obs.seat_positions, key=lambda s: (s - obs.button_seat - 1) % len(obs.stacks))
+    bets, before, street = dict.fromkeys(seats, 0.0), dict.fromkeys(seats, 0.0), Street.PREFLOP
+    bets[seats[0]], bets[seats[1]] = obs.game.small_blind, obs.big_blind
+    for a in obs.history:
+        if a.street != street:
+            before = {s: before[s] + bets[s] for s in seats}
+            bets, street = dict.fromkeys(seats, 0.0), a.street
+        if a.type is ActionType.CALL:
+            bets[a.seat] += a.amount
+        elif a.type in (ActionType.BET, ActionType.RAISE):
+            bets[a.seat] = a.amount
+    return {s: before[s] + bets[s] for s in seats}
 
 
 class Line:
@@ -97,6 +133,8 @@ class Line:
         self.place = {s: 4 + k if k < 2 else 3 - (n - 1 - k) for k, s in enumerate(seats)}
         self.absent = set(range(6)) - set(self.place.values())
         self.path: list[tuple[int, int]] = []  # (node, edge) of every action followed
+        # The first raise the tree has nothing similar to: (its index in the history, length of ``path`` before it).
+        self.odd: tuple[int, int] | None = None
         self._follow(obs, seats, [a for a in obs.history if not preflop or a.street == Street.PREFLOP])
 
     def _take(self, edge: int) -> None:
@@ -112,7 +150,7 @@ class Line:
         bets = {s: 0.0 for s in seats}
         bets[seats[0]], bets[seats[1]] = obs.game.small_blind, obs.big_blind
         settled, street = 0.0, Street.PREFLOP
-        for a in history:
+        for k, a in enumerate(history):
             if a.street != street:
                 settled += sum(bets.values())
                 bets, street = dict.fromkeys(seats, 0.0), a.street
@@ -125,20 +163,29 @@ class Line:
             if a.seat in self.extra:
                 if a.type in (ActionType.BET, ActionType.RAISE):
                     self.broken = "extra player raises"
+                    self.odd = self.odd or (k, len(self.path))
                     return
                 continue
             self._skip_absent()
+            raises = a.type in (ActionType.BET, ActionType.RAISE)
+            before = (k, len(self.path))
+            if raises and tree.player[self.node] < 0:
+                self.odd = self.odd or before
             if tree.player[self.node] < 0:
                 self.broken = "all-in in the tree"
                 return
             if tree.player[self.node] != self.place[a.seat] or tree.street[self.node] != int(a.street):
                 self.broken = "out of step"
                 return
-            if a.type in (ActionType.BET, ActionType.RAISE):
-                edge = self._raise((a.amount - level) / pot)
+            if raises:
+                fraction = (a.amount - level) / pot
+                edge = self._raise(fraction)
                 if edge is None:
                     self.broken = "raise not in tree"
+                    self.odd = self.odd or before
                     return
+                if not self._similar(edge, fraction, a.all_in):
+                    self.odd = self.odd or before
             elif a.type is ActionType.FOLD:
                 edge = self.blueprint.edge(self.node, FOLD)
                 if edge is None:
@@ -163,6 +210,22 @@ class Line:
                 reach *= self.blueprint.strategy(node)[:, edge - tree.start[node]]
         return reach
 
+    def _similar(self, edge: int, fraction: float, all_in: bool) -> bool:
+        """Whether a raise is close enough to a solved one to be answered the same way."""
+        if all_in or self.blueprint.tree.to[edge] >= self.blueprint.spec["stack"]:
+            return all_in and self.blueprint.tree.to[edge] >= self.blueprint.spec["stack"]
+        return 1 / SIMILAR < fraction / self.blueprint.fraction(self.node, edge) < SIMILAR
+
+    def reach(self, steps: int) -> np.ndarray:
+        """``(places, classes)``: how each player's own first actions, up to ``steps`` in the path, thin its range."""
+        tree = self.blueprint.tree
+        out = np.ones((6, self.blueprint.buckets[0]))
+        for node, edge in self.path[:steps]:
+            p = tree.player[node]
+            if p not in self.absent and p not in {self.place[s] for s in self.extra}:
+                out[p] *= self.blueprint.strategy(node)[:, edge - tree.start[node]]
+        return out
+
     def _raise(self, fraction: float) -> int | None:
         """The solved raise nearest to a raise of ``fraction`` of the pot."""
         b = self.blueprint
@@ -178,23 +241,24 @@ class Line:
 class BlueprintStrategy(Strategy):
     name = "blueprint"
 
-    def __init__(self, seed: int | str = 0, path: str | Path = DEFAULT, min_probability: float = 0.04,
+    def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool = False,
-                 solver: dict | None = None) -> None:
+                 solver: dict | None = None, resolve: bool = True) -> None:
         super().__init__(seed)
-        self.blueprint = load_blueprint(str(path))
+        self.fixed = path is not None
+        self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
         self.min_probability = min_probability  # rarer actions are mostly training noise
         self.postflop = postflop
         self.fallback = EquityStrategy(seed=seed)
         self.fallback.rng = self.rng
         self.stats: Counter = Counter()
-        self._hand: tuple[int, bool] = (-1, False)  # (hand, whether its stacks are near the solved depth)
+        self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
         self.search = None
         if search or exploit:
             kind = ExploitStrategy if exploit else GTOStrategy
             options = {"blueprint": False} if exploit else {}  # it only solves here; this class plays the table
             self.search = kind(seed=f"{seed}-search", multiway_pots=True, **options, **(solver or {}))
-            self.search.preflop_range = lambda obs, seat: Line(self.blueprint, obs, preflop=True).preflop_range(seat)
+            self.search.preflop_range = self._preflop_range
             self.search.stats = self.stats
 
     def observe_hand(self, record) -> None:
@@ -205,12 +269,99 @@ class BlueprintStrategy(Strategy):
     def take_correction(self) -> float:
         return self.search.take_correction() if self.search else 0.0
 
+    def _depth(self, obs: Observation) -> float:
+        """Effective stack at the start of the hand, in big blinds, against those still in who chose to play
+        (everyone still in, if nobody has raised)."""
+        spent = committed(obs)
+        rivals = [s for s in obs.seat_positions if s != obs.seat and obs.in_hand[s]]
+        preflop = [a for a in obs.history if a.street == Street.PREFLOP]
+        chose = {a.seat for a in preflop if a.type in (ActionType.CALL, ActionType.RAISE)}
+        if any(a.type is ActionType.RAISE and a.seat != obs.seat for a in preflop):
+            rivals = [s for s in rivals if s in chose] or rivals
+        whole = {s: obs.stacks[s] + spent[s] for s in obs.seat_positions}
+        return min(whole[obs.seat], max((whole[s] for s in rivals), default=whole[obs.seat])) / obs.big_blind
+
     def _near_solved_depth(self, obs: Observation) -> bool:
-        if obs.hand_id != self._hand[0]:  # our first decision, always before the flop
-            rivals = [obs.stacks[s] + obs.bets[s] for s in obs.seat_positions if s != obs.seat and obs.in_hand[s]]
-            depth = min(obs.stacks[obs.seat] + obs.bets[obs.seat], max(rivals)) / obs.big_blind
-            self._hand = (obs.hand_id, 0.6 < depth / self.blueprint.spec["stack"] < 1.7)
-        return self._hand[1]
+        """Turn to the blueprint for this depth; False if there is none."""
+        depth = max(self._depth(obs), 0.1)
+        if not self.fixed:
+            nearest = min(library(), key=lambda d: abs(np.log(d / depth)))
+            self.blueprint = load_blueprint(library()[nearest])
+        solved = self.blueprint.spec["stack"]
+        # Below about ten big blinds the game is all-in or fold, and the shallowest blueprint still plays it.
+        return 0.6 < depth / solved < 1.7 or not self.fixed and depth < solved <= 12
+
+    def _plan(self, obs: Observation, line: Line) -> Plan | None:
+        """The hand solved with its real preflop sizes, if a raise in it calls for that."""
+        if not self.resolve or line.odd is None or obs.history[line.odd[0]].street != Street.PREFLOP:
+            return None
+        bb = obs.big_blind
+        names = {ActionType.FOLD: "fold", ActionType.CALL: "call", ActionType.CHECK: "call",
+                 ActionType.BET: "raise", ActionType.RAISE: "raise"}
+        bets, history = {s: 0.0 for s in line.place}, []
+        for s, p in line.place.items():
+            bets[s] = {4: obs.game.small_blind, 5: bb}.get(p, 0)
+        for a in obs.history:
+            if a.street != Street.PREFLOP:
+                break
+            if a.type is ActionType.CALL:
+                bets[a.seat] += a.amount
+            elif a.type in (ActionType.BET, ActionType.RAISE):
+                bets[a.seat] = a.amount
+            history.append((line.place[a.seat], names[a.type], round(bets[a.seat] / bb, 3)))
+        spent = committed(obs)
+        stacks = [0.0] * 6
+        for s, p in line.place.items():
+            stacks[p] = round((obs.stacks[s] + spent[s]) / bb, 3)
+        root, steps = line.odd
+        hand = Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0))
+        plans = self.blueprint.plans
+        if hand not in plans:
+            if len(plans) > 5000:
+                plans.clear()
+            try:
+                plans[hand] = resolve(hand, line.reach(steps))
+                self.stats["resolved"] += 1
+            except ValueError as exc:
+                plans[hand] = None
+                self.stats[f"not resolved: {exc}"] += 1
+        return plans[hand]
+
+    def _preflop_range(self, obs: Observation, seat: int) -> np.ndarray | None:
+        self._near_solved_depth(obs)
+        line = Line(self.blueprint, obs, preflop=True)
+        plan = self._plan(obs, line)
+        return plan.ranges[line.place[seat]] if plan else line.preflop_range(seat)
+
+    def preflop_policy(self, obs: Observation) -> np.ndarray | None:
+        """``(3, classes)``: how often the player to act folds, calls (or checks) and raises; None if rules decide."""
+        self._near_solved_depth(obs)
+        line = Line(self.blueprint, obs)
+        plan = self._plan(obs, line)
+        out = np.zeros((3, self.blueprint.buckets[0]))
+        if plan and plan.actions:
+            rows = [({"fold": 0, "call": 1}.get(a, 2), p) for a, p in zip(plan.actions, plan.strategy)]
+        elif line.broken or line.odd and self.resolve or self.blueprint.tree.player[line.node] != line.place[obs.seat]:
+            return None
+        else:
+            kinds = [int(self.blueprint.tree.action[k]) for k in self.blueprint.edges(line.node)]
+            rows = [({FOLD: 0, CALL: 1}.get(a, 2), p) for a, p in zip(kinds, self.blueprint.strategy(line.node).T)]
+        for k, p in rows:
+            out[k] += np.where(p < self.min_probability, 0, p)
+        return out / out.sum(axis=0)
+
+    def _planned_action(self, obs: Observation, plan: Plan) -> Action | None:
+        if not plan.actions:
+            return None
+        self.stats["resolved preflop"] += 1
+        probs = plan.strategy[:, board_buckets(())[combo_index(obs.hole_cards)]]
+        probs = np.where(probs < self.min_probability, 0, probs)
+        k = self.rng.choices(range(len(probs)), weights=probs.tolist())[0]
+        if plan.actions[k] == "fold":
+            return check_or_fold(obs)
+        if plan.actions[k] == "call" or not obs.can(ActionType.RAISE):
+            return check_or_call(obs)
+        return all_in(obs) if plan.actions[k] == "allin" else raise_to(obs, plan.amounts[k] * obs.big_blind)
 
     def decide(self, obs: Observation) -> Action:
         if not self._near_solved_depth(obs):
@@ -226,7 +377,12 @@ class BlueprintStrategy(Strategy):
     def _blueprint_action(self, obs: Observation) -> Action | None:
         line = Line(self.blueprint, obs)
         tree = self.blueprint.tree
-        reason = line.broken
+        if obs.street == Street.PREFLOP:
+            plan = self._plan(obs, line)
+            action = self._planned_action(obs, plan) if plan else None
+            if action:
+                return action
+        reason = line.broken or ("unusual sizes" if line.odd and self.resolve else "")
         if not reason and line.extra and obs.street > Street.PREFLOP:
             reason = "too many players"
         if not reason and tree.player[line.node] < 0:

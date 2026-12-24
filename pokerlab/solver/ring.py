@@ -121,12 +121,14 @@ def _dot(m, v, out):
 
 
 @njit(cache=True, fastmath=True)
-def _push(p, player, start, n_act, children, row, counts, prior, sigma, reach, faced):
+def _push(p, player, start, n_act, children, row, counts, prior, first, sigma, reach, faced):
     """Player ``p``'s reach at every node, and the chance an opponent holding each class faces it."""
     k = counts.shape[0]
     tmp = np.empty(k, np.float32)
-    reach[p, 0] = 1
-    faced[p, 0] = 1
+    reach[p, 0] = first[p]
+    _dot(counts, first[p], tmp)
+    for h in range(k):
+        faced[p, 0, h] = tmp[h] / prior[h]
     for i in range(len(player)):
         for a in range(n_act[i]):
             c = children[start[i] + a]
@@ -246,7 +248,15 @@ def _update(p, player, start, n_act, children, row, regrets, sums, sigma, reach,
 class RingSolver:
     def __init__(self, stack: float = 100, factors: dict[str, dict] | None = None, max_callers: int = 2) -> None:
         self.stack = float(stack)
-        self.nodes = nodes = build_ring(self.stack, max_callers)
+        nodes = build_ring(self.stack, max_callers)
+        self.keys = sorted({k for k in map(pot_key, nodes) if k})
+        index = {k: i for i, k in enumerate(self.keys)}
+        self._setup(nodes, [index.get(pot_key(n), -1) for n in nodes], np.ones((N, K), np.float32))
+        self.set_factors(factors or {})
+
+    def _setup(self, nodes: list[RingNode], group: list[int], ranges: np.ndarray) -> None:
+        """``group``: realization matrix of each node (-1: plain equity). ``ranges``: what each seat starts with."""
+        self.nodes, self._first = nodes, ranges
         ints = lambda v: np.array(v, dtype=np.int64)
         self.player = ints([n.player for n in nodes])
         self.n_act = ints([len(n.children) for n in nodes])
@@ -261,16 +271,13 @@ class RingSolver:
         self.regrets = np.zeros((len(self.children), K), np.float32)
         self.sums = np.zeros_like(self.regrets)
         self.iterations = 0
-        self.keys = sorted({k for k in map(pot_key, nodes) if k})
-        index = {k: i for i, k in enumerate(self.keys)}
-        self.group = ints([index.get(pot_key(n), -1) for n in nodes])
+        self.group = ints(group)
         self._links = (self.player, self.start, self.n_act, self.children, self.row)
         self._sigma = np.empty_like(self.regrets)
         self._reach, self._faced = (np.empty((N, len(nodes), K), np.float32) for _ in range(2))
         self._values = np.empty((len(nodes), K), np.float32)
         for p in range(N):
             self._refresh(p)
-        self.set_factors(factors or {})
 
     def set_factors(self, factors: dict[str, dict]) -> None:
         """Per-class realization factors ``{pot key: {"oop": [...], "ip": [...]}}`` (default 0.9 and 1)."""
@@ -285,7 +292,7 @@ class RingSolver:
 
     def _refresh(self, p: int) -> None:
         _match(p, self.player, self.n_act, self.row, self.regrets, self._sigma)
-        _push(p, *self._links, self.counts, self.prior, self._sigma, self._reach, self._faced)
+        _push(p, *self._links, self.counts, self.prior, self._first, self._sigma, self._reach, self._faced)
 
     def _evaluate(self, p: int) -> np.ndarray:
         _evaluate(p, *self._links, self.live, self.bets, self.group, self.share, self.equity, self.prior,
@@ -309,7 +316,7 @@ class RingSolver:
         weights = self.prior / self.prior.sum()
         self._sigma[:] = self.strategy()
         for p in range(N):
-            _push(p, *self._links, self.counts, self.prior, self._sigma, self._reach, self._faced)
+            _push(p, *self._links, self.counts, self.prior, self._first, self._sigma, self._reach, self._faced)
         value, gain = np.zeros(N), np.zeros(N)
         for p in range(N):
             v = self._evaluate(p)

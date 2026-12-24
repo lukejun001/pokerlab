@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -43,6 +44,7 @@ from pokerlab.solver.street import DECISION, Sizing, StreetTree
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
+BETS = ("bet", "raise")
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 
@@ -108,6 +110,7 @@ class GTOStrategy(Strategy):
         flop_model: bool = True,
         multiway_pots: bool = False,
         ring: bool = False,
+        exact_sizes: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -131,6 +134,9 @@ class GTOStrategy(Strategy):
         self.measured_preflop = measured_preflop
         self.multiway_pots = multiway_pots
         self.ring = ring
+        # After a bet unlike every size in the tree, solve its street again with that size in it, so the
+        # bettor's range is the one that bets this much (instead of the nearest solved size's).
+        self.exact_sizes = exact_sizes
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
         self.preflop_range = None
@@ -181,7 +187,7 @@ class GTOStrategy(Strategy):
         """
         self._shadow = True
         if obs.hand_id != self._hand_id:
-            self._new_hand(obs, seat)
+            (self._new_hand if obs.num_players == 2 else self._new_multiway_hand)(obs, seat)
         self._process(obs)
 
     def take_correction(self) -> float:
@@ -229,13 +235,13 @@ class GTOStrategy(Strategy):
         return (obs.street > Street.PREFLOP and obs.opponents_in_hand == 1
                 and not any(a.type is ActionType.FOLD and a.street > Street.PREFLOP for a in obs.history))
 
-    def _new_multiway_hand(self, obs: Observation) -> None:
+    def _new_multiway_hand(self, obs: Observation, seat: int | None = None) -> None:
         """Set up postflop solving at a multiway table (called at our first postflop decision)."""
         self._hand_id = obs.hand_id
         self._broken = False
         self.stats["multiway_solved_hands"] += 1
-        self.me = obs.seat
-        self.villain = next(s for s, alive in enumerate(obs.in_hand) if alive and s != obs.seat)
+        self.me = obs.seat if seat is None else seat
+        self.villain = next(s for s, alive in enumerate(obs.in_hand) if alive and s != self.me)
         self.big_blind = obs.big_blind
         size = len(obs.stacks)
         self.order = tuple(sorted((self.me, self.villain), key=lambda s: (s - obs.button_seat - 1) % size))
@@ -455,6 +461,14 @@ class GTOStrategy(Strategy):
             self.stats["solves"] += 1
             node = 0
             self.spot_street = a.street
+        fraction = self._odd_size(spot.tree, node, a) if self.exact_sizes else None
+        if fraction:
+            near = min(self.sizing.bets, key=lambda b: abs(math.log(b / fraction)))
+            keep = tuple(b for b in self.sizing.bets if b != near)[:1]  # as many sizes as usual: no slower
+            exact = replace(self.sizing, bets=keep + (fraction,), raises=(fraction,))
+            state = self._street_state(obs.history, k, obs)
+            spot, node = self._solve(obs.board[: 2 + a.street], state, to_act=actor, sizing=exact), 0
+            self.stats["exact_sizes"] += 1
         idx = self._map_action(spot.tree, node, a, a.amount if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
         self._apply(spot, node, idx, actor)
 
@@ -469,6 +483,21 @@ class GTOStrategy(Strategy):
             self.stats["off_model"] += 1
         self.spot = spot
         self.spot_node = spot.tree.nodes[node].children[idx]
+
+    @staticmethod
+    def _odd_size(tree: StreetTree, node_id: int, a: ActionRecord, similar: float = 1.4) -> float | None:
+        """The size of a bet as a fraction of the pot, if no solved size is close to it."""
+        if a.type not in (ActionType.BET, ActionType.RAISE):
+            return None
+        node = tree.nodes[node_id]
+        level, mine = node.bets[1 - node.player], node.bets[node.player]
+        pot = max(tree.pot + 2 * level, 1e-9)
+        x = (a.amount - level) / pot
+        solved = [(t - level) / pot for t, name in zip(node.amounts, node.actions)
+                  if name.startswith(BETS) or name == "allin"]
+        if x <= 0 or a.amount <= mine or any(1 / similar < x / max(y, 1e-9) < similar for y in solved):
+            return None
+        return round(x, 3)
 
     def _map_action(self, tree: StreetTree, node_id: int, a: ActionRecord, amount: float) -> int:
         node = tree.nodes[node_id]
@@ -549,11 +578,12 @@ class GTOStrategy(Strategy):
             "last_raise": last_raise,
         }
 
-    def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None) -> SpotSolution:
+    def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None,
+               sizing: Sizing | None = None) -> SpotSolution:
         deep = self.turn_lookahead and len(board) == 4
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
-            self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
+            sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
             iterations=self.lookahead_iterations if deep else self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
             locks=locks if locks is not None else self._locks(to_act),
             lookahead=deep, river_cards=self.river_cards, leaf_model=self.leaf_model,

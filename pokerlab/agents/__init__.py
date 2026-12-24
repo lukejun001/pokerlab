@@ -12,7 +12,8 @@ from pokerlab.agents.profile import ProfileAgent
 
 AGENT_TYPES: dict[str, type[Agent]] = {**ARCHETYPES, "Experimental": ExperimentalAgent, "Profile": ProfileAgent}
 # Registered by import path: these modules use the solver, which itself imports from this package.
-LAZY_TYPES: dict[str, str] = {"LBR": "pokerlab.agents.lbr:LBRAgent"}
+LAZY_TYPES: dict[str, str] = {"LBR": "pokerlab.agents.lbr:LBRAgent",
+                              "Sparring": "pokerlab.agents.sparring:SparringAgent"}
 
 
 def agent_names() -> list[str]:
