@@ -116,7 +116,7 @@ pokerlab/
     realization.py   calibrates preflop leaves against flop solves
     ring.py          six-handed preflop (data/ring_100.npz)
     abstraction.py   groups hands into buckets on every street (data/buckets.npz)
-    blueprint.py     six-handed self-play over whole hands (data/blueprint_100.npz)
+    blueprint.py     six-handed self-play over whole hands (data/blueprint_*.npz)
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
   simulation/
@@ -327,9 +327,9 @@ is the yardstick throughout.
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
 | Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
-| Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 100bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
+| Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players near 100bb it plays the six-handed blueprint and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off) | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 34bb, 60 to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off) | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -517,8 +517,7 @@ So `exploit` now plays this way with three to six players. The lead over the
 built-in opponents is within the noise. The fitted bots copy how often those
 players bet, call, raise and fold, not how they think, so the last row is not a
 result against professionals. The matches had six players at 100bb: three to
-five players are untested, and when the effective stack is outside 60 to 170bb
-the whole hand goes to `EquityStrategy`. `EquityStrategy` also stays the default
+five players are untested. `EquityStrategy` stays the default
 of `simulate`, because `exploit` takes about a second of one core per hand.
 
 The blueprint (13 MB) is in the repository. This trains another one, played
@@ -528,6 +527,24 @@ cores gave about 160 million deals:
 ```bash
 .venv/bin/python -m pokerlab.solver.blueprint --minutes 180 --threads 3 --out results/my_blueprint.npz --checkpoint results/my_blueprint_state.npz
 ```
+
+**Other stack sizes.** There are blueprints for 10, 20, 100 and 200bb, and each
+decision uses the one nearest to the effective stack (the most we can win or lose
+against the players in the pot). The same test decided which ones to keep, with
+12,000 hands per match (six players, equal stacks, 100-hand sessions):
+
+| stack | `exploit` at one table with `EquityStrategy` | `exploit`, built-in opponents | `EquityStrategy`, built-in opponents | difference |
+|---|---|---|---|---|
+| 10bb | **+4.0 +/- 1.7** | +15.4 +/- 3.8 | +10.7 +/- 2.8 | **+4.7 +/- 3.3** |
+| 20bb | **+3.6 +/- 2.6** | +20.3 +/- 6.3 | +19.9 +/- 3.8 | +0.4 +/- 6.3 |
+| 200bb | **+36.6 +/- 15.9** | +121.7 +/- 42.6 | +65.7 +/- 30.1 | +56.0 +/- 56.5 |
+
+The 20bb row is a second attempt on new deals: after 22 million training deals the
+blueprint scored -4.8 +/- 8.3 against the built-in opponents, and was trained to 282
+million. A 45bb blueprint is not in yet: +3.9 +/- 4.9 at one table is not a clear
+win. Between 34 and 60bb, and above 340bb, the hand goes to `EquityStrategy`.
+Uneven stacks have only unit tests, not matches. `--stack` and `--preflop-raises`
+train other depths.
 
 **Attacking the six-handed bot.** `pokerlab attack` puts one attacker at a table
 with five copies of a strategy. The attacker knows the strategy, not its cards, so
