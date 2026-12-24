@@ -563,6 +563,8 @@ what it wins is a lower bound on how exploitable the strategy is:
 | `blueprint`, real tables | `trained` | -0.6 +/- 5.0 | 60,000 |
 | `blueprint?resolve=false` (raise sizes rounded to the nearest solved one) | `sizes` | **+88.7 +/- 16.5** | 12,000 |
 | `blueprint` (now) | `sizes` | **-32.1 +/- 21.3** | 12,000 |
+| `blueprint?search=true` (solves live) | `lbr` | +2.0 +/- 15.9 | 12,000 |
+| `exploit` (the complete bot) | `lbr` | +2.6 +/- 14.0 | 12,000 |
 | `exploit` with 2 solver iterations (sanity check) | `lbr` | **+155.4 +/- 17.5** | 12,000 |
 
 The `sizes` rows found a real hole: the bot answered a 100bb all-in like a normal
@@ -574,6 +576,11 @@ flop, heads-up pots were already solved with the real pot and stacks; in larger
 pots an odd size hands the decision to `EquityStrategy`. `sizes` loses now because
 it believes its own estimates, which assume hands are checked down; that is not
 proof that no size works.
+
+Against the bots that solve live, `lbr` found no clear win: the results are consistent
+with zero, but also with a loss of up to about 17 bb/100. The same attack takes 155
+from a crippled solver, so it does find large holes. A stronger attack could still
+find more.
 
 **Other experiments.** Recalibrating the 100bb preflop model with twice the
 flops: two independent runs disagreed on 25-31% of hands, worth about
