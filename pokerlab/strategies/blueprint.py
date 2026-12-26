@@ -23,6 +23,10 @@ both players to the flop. ``solver`` passes options to that solver. With
 ``exploit=true`` that solver is ``ExploitStrategy``: it also leans toward each
 opponent's observed tendencies, more so the longer it has watched them.
 
+With ``multiway=S`` pots with three or four players are solved live too
+(``strategies.multiway``), from street ``S`` on (1 flop, 2 turn, 3 river) and wherever
+the tree has no answer; 0 turns that off.
+
     blueprint?exploit=true
     blueprint?path=results/my_blueprint.npz
 """
@@ -47,6 +51,7 @@ from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.exploit import ExploitStrategy
 from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
 from pokerlab.strategies.heuristic import EquityStrategy
+from pokerlab.strategies.multiway import MultiwayPlay
 
 
 class Blueprint:
@@ -121,7 +126,7 @@ def committed(obs: Observation) -> dict[int, float]:
 class Line:
     """The blueprint node a real hand has reached. ``broken`` says why there is none."""
 
-    def __init__(self, blueprint: Blueprint, obs: Observation, preflop: bool = False) -> None:
+    def __init__(self, blueprint: Blueprint, obs: Observation, preflop: bool = False, last: int = 3) -> None:
         self.blueprint, self.node, self.broken = blueprint, 0, ""
         self.extra: set[int] = set()  # callers the tree has no room for, treated as folded
         size = len(obs.stacks)
@@ -135,7 +140,7 @@ class Line:
         self.path: list[tuple[int, int]] = []  # (node, edge) of every action followed
         # The first raise the tree has nothing similar to: (its index in the history, length of ``path`` before it).
         self.odd: tuple[int, int] | None = None
-        self._follow(obs, seats, [a for a in obs.history if not preflop or a.street == Street.PREFLOP])
+        self._follow(obs, seats, [a for a in obs.history if a.street <= (Street.PREFLOP if preflop else last)])
 
     def _take(self, edge: int) -> None:
         self.path.append((self.node, edge))
@@ -243,7 +248,7 @@ class BlueprintStrategy(Strategy):
 
     def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool = False,
-                 solver: dict | None = None, resolve: bool = True) -> None:
+                 solver: dict | None = None, resolve: bool = True, multiway: int = 0) -> None:
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
@@ -253,6 +258,8 @@ class BlueprintStrategy(Strategy):
         self.fallback.rng = self.rng
         self.stats: Counter = Counter()
         self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
+        self.multiway = multiway
+        self.live = MultiwayPlay(self) if multiway else None
         self.search = None
         if search or exploit:
             kind = ExploitStrategy if exploit else GTOStrategy
@@ -368,11 +375,37 @@ class BlueprintStrategy(Strategy):
             self.stats["decisions"] += 1
             self.stats["fallback: stack depth"] += 1
             return self.fallback.decide(obs)
-        if self.search and self.search._heads_up_pot(obs):
+        if self.search and (self.search._heads_up_pot(obs) or self.search.plays(obs)):
             return self.search.decide(obs)
         self.stats["decisions"] += 1
-        action = self._blueprint_action(obs) if self.postflop or obs.street == Street.PREFLOP else None
+        live = self.live is not None and obs.street > Street.PREFLOP
+        action = self._live_action(obs) if live and obs.street >= self.multiway else None
+        if action is None and (self.postflop or obs.street == Street.PREFLOP):
+            action = self._blueprint_action(obs)
+        if action is None and live and obs.street < self.multiway:
+            action = self._live_action(obs)
         return action if action is not None else self.fallback.decide(obs)
+
+    def _live_action(self, obs: Observation) -> Action | None:
+        try:
+            return self.live.decide(obs)
+        except Exception as exc:  # never crash a run: the stored strategy or the rules decide
+            self.stats[f"multiway failed: {type(exc).__name__}: {exc}"] += 1
+            return None
+
+    def street_play(self, obs: Observation, street: int) -> dict[int, np.ndarray] | None:
+        """How often each player takes its actions on a finished ``street`` with every hand, by the stored
+        strategy; None if the tree does not fit what happened."""
+        line = Line(self.blueprint, obs, last=street)
+        if line.broken or line.odd or line.extra:
+            return None
+        tree, seat_at = self.blueprint.tree, {p: s for s, p in line.place.items()}
+        bucket = np.minimum(board_buckets(obs.board[: 2 + street]), self.blueprint.buckets[street] - 1)  # 255: not dealt
+        out = {s: np.ones(len(bucket)) for s in line.place}
+        for node, edge in line.path:
+            if tree.street[node] == street and tree.player[node] in seat_at:
+                out[seat_at[tree.player[node]]] *= self.blueprint.strategy(node)[bucket, edge - tree.start[node]]
+        return out
 
     def _blueprint_action(self, obs: Observation) -> Action | None:
         line = Line(self.blueprint, obs)

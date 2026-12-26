@@ -1,0 +1,140 @@
+"""The street solver for two to six players (``solver.multiway``)."""
+
+import itertools
+import random
+
+import numpy as np
+import pytest
+
+from pokerlab.agents import create_agent
+from pokerlab.engine.game import play_hand
+from pokerlab.engine.rake import make_rake_function
+from pokerlab.simulation.configurations import SimulationConfig
+from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, build_tree
+from pokerlab.solver.postflop import solve_spot
+from pokerlab.solver.ranges import COMBO_INDEX, COMBOS, _strengths, card_mask
+from pokerlab.solver.street import Sizing
+
+RIVER = (0, 17, 30, 43, 48)
+
+
+def some_range(seed, hands):
+    r = np.zeros(1326)
+    rng = np.random.default_rng(seed)
+    r[rng.choice(1326, hands, replace=False)] = rng.uniform(0.2, 1, hands)
+    return r
+
+
+def test_two_players_match_the_heads_up_solver():
+    ranges = (some_range(1, 300), some_range(2, 300))
+    old = solve_spot(RIVER, ranges, 100, (0.0, 0.0), (150.0, 150.0), 0, Sizing(bets=(0.5, 1.0), raises=(1.0,), max_raises=2,
+                     all_in_threshold=0.7), 1.0, iterations=300)
+    new = MultiwaySolver(RIVER, ranges, (50, 50), (200, 200), 0, 0, MultiSizing(all_in=9), 1.0)
+    new.iterate(300)
+    assert len(new.nodes) == len(old.tree.nodes)
+    a = new.strategy(0) @ np.where(card_mask(RIVER), ranges[0], 0)
+    b = old.full_strategy(0) @ np.where(card_mask(RIVER), ranges[0], 0)
+    assert np.allclose(a / a.sum(), b / b.sum(), atol=0.03)
+    assert max(new.gains()) < 0.3  # of a pot of 100
+
+
+def brute_force(solver, end, p, layers):
+    """Weighted payoff of every hand of ``p`` at an end of the street, by enumeration (opponents may share cards)."""
+    others = [q for q in range(solver.players) if q != p]
+    ranks = [_strengths(c, solver.board) for c in solver.combos]
+    out = np.zeros(len(solver.combos[p]))
+    for i, mine in enumerate(solver.combos[p]):
+        choices = [[j for j, c in enumerate(solver.combos[q]) if not set(COMBOS[c]) & set(COMBOS[mine])] for q in others]
+        for hands in itertools.product(*choices):
+            weight = np.prod([solver.reach[q][solver.seq_at[end, q], j] for q, j in zip(others, hands)])
+            rank = {p: ranks[p][i], **{q: ranks[q][j] for q, j in zip(others, hands)}}
+            won = solver.start[p] - solver.nodes[end].paid[p]
+            for amount, able in layers:
+                top = max(rank[q] for q in able)
+                winners = [q for q in able if rank[q] == top]
+                won += amount / len(winners) if p in winners else 0
+            out[i] += weight * won
+    return out
+
+
+def test_showdowns_with_side_pots_match_enumeration():
+    # Player 0 is all-in for 30, player 1 for 80, player 2 covers; 10 from someone who folded before.
+    ranges = [some_range(k, 40) for k in (3, 4, 5)]
+    solver = MultiwaySolver(RIVER, ranges, (30, 30, 30), (30, 80, 200), 10, 1, MultiSizing(), 1.0)
+    solver.iterate(3)
+    end = next(i for i in solver.shows if solver.nodes[i].paid == (30, 80, 80) and not any(solver.nodes[i].folded))
+    layers = [(100, (0, 1, 2)), (100, (1, 2))]
+    for p in range(3):
+        assert np.allclose(solver._sweep(p, [0])[end], brute_force(solver, end, p, layers), rtol=1e-3, atol=1e-5)
+
+
+def test_ties_split_the_pot_and_the_payoffs_add_up():
+    board = (32, 37, 42, 47, 48)  # the board plays: T J Q K A of mixed suits
+    solver = MultiwaySolver(board, [np.ones(1326)] * 3, (20, 20, 20), (20.0, 90, 90), 0, 1,
+                            MultiSizing(), 1.0)
+    for q in range(3):
+        solver.reach[q][:] = solver.ranges[q]  # everyone always gets to every end
+    checked = solver.trail[0]
+    for _ in range(2):
+        checked = solver.nodes[checked].children[solver.nodes[checked].actions.index("call")]
+    for p in range(3):
+        v, mass = solver._sweep(p, [0])[checked], np.ones(len(solver.combos[p]))
+        for q in range(3):
+            if q != p:
+                m = np.empty((solver.sizes[q], len(solver.combos[p])), np.float32)
+                solver._mass(p, q, m)
+                mass = mass * m[solver.seq_at[checked, q]]
+        assert np.allclose(v / mass, 20, rtol=1e-3)
+
+
+@pytest.mark.parametrize("board", [RIVER, RIVER[:4], RIVER[:3]])
+def test_three_players_have_little_to_gain(board):
+    solver = MultiwaySolver(board, [some_range(k, 250) for k in (6, 7, 8)], (30, 30, 30), (230, 230, 230), 10, 0,
+                            MultiSizing(bets=(0.7,), max_raises=1), 1.0, runs=6)
+    before = max(solver.gains())
+    solver.iterate(150)
+    assert max(solver.gains()) < (1.5 if len(board) == 5 else 4)  # of a pot of 100
+    assert before > 10
+
+
+def test_the_tree_holds_the_real_actions():
+    path = ((0, "raise", 47.0), (1, "fold", 30.0), (2, "raise", 111.0))
+    nodes, trail = build_tree((30, 30, 30), (500, 500, 500), 10, 0, MultiSizing(), 1.0, path)
+    assert [nodes[i].player for i in trail] == [0, 1, 2, 0]
+    now = nodes[trail[-1]]
+    assert now.paid == (47, 30, 111) and now.folded == (False, True, False)
+    assert now.actions[:2] == ["fold", "call"] and now.amounts[1] == 111
+    with pytest.raises(ValueError):
+        build_tree((30, 30, 30), (500, 500, 500), 10, 0, MultiSizing(), 1.0, ((1, "call", 30.0),))
+
+
+def test_strong_hands_do_not_fold():
+    solver = MultiwaySolver(RIVER, [np.ones(1326)] * 3, (30, 30, 30), (230, 230, 230), 0, 0, MultiSizing(), 1.0,
+                            path=((0, "raise", 90.0), (1, "call", 90.0)))
+    solver.iterate(60)
+    now = solver.trail[-1]
+    assert solver.nodes[now].player == 2
+    best = max((c for c in range(1326) if card_mask(RIVER)[c]), key=lambda c: _strengths(np.array([c]), RIVER)[0])
+    s = solver.strategy(now)
+    assert s[0, best] < 0.01 and s[0].mean() > 0.3
+    assert solver.range_at(now, 1).sum() < solver.range_at(solver.trail[0], 1).sum()
+
+
+@pytest.mark.parametrize("street", [1, 3])
+def test_the_bot_solves_multiway_pots_at_the_table(street):
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint", "strategy_params": {
+        "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False}}})
+    hero.strategy.live.iterations = 4
+    agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
+    rng = random.Random(8)
+    for hand in range(60):
+        stacks = {s: rng.choice((40, 100, 100, 150)) * game.big_blind for s in range(6)}
+        play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=stacks, game=game, rake_function=rake,
+                  deck_rng=random.Random(f"mw-{hand}"), hand_id=hand, strict=True)
+    s = hero.strategy.stats
+    assert not [k for k in s if k.startswith("multiway failed")] and s["fallback_hands"] == 0
+    assert s["multiway river"] > 2 and (s["multiway flop"] > 5 or street > 1)
+    assert s["blueprint flop"] == 0 or street > 1
