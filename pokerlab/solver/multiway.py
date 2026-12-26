@@ -362,7 +362,7 @@ class MultiwaySolver:
         self.reach = [np.zeros((self.sizes[p], len(self.combos[p])), np.float32) for p in range(n)]
         self.values = [np.zeros((len(self.nodes), len(self.combos[p])), np.float32) for p in range(n)]
         self._buffers()
-        self.runouts = runouts(self.board, samples, seed)
+        self.runouts = self._sample(samples, seed)
         self.runs = min(runs, len(self.runouts))
         self.orders = [self._order(r) for r in self.runouts]
         self.live = [np.array([[(c not in r) for c in range(52)] for r in self.runouts])[:, self.c1[p]]
@@ -375,6 +375,10 @@ class MultiwaySolver:
         self.rng = np.random.default_rng(seed)
         self.decks = [np.zeros(0, np.int64)] * n
         self.iterations = 0
+
+    def _sample(self, samples: int, seed: int) -> list[tuple[int, ...]]:
+        """The runouts to use. Their cards come in no meaningful order."""
+        return runouts(self.board, samples, seed)
 
     def _buffers(self) -> None:
         """Reused memory: weights of all opponents' sequences against each player's hands, and room for ``_against``."""

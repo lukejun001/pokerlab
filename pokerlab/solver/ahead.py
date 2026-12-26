@@ -86,6 +86,15 @@ class AheadSolver(MultiwaySolver):
 
     # --- the next street ----------------------------------------------------------------
 
+    def _sample(self, samples: int, seed: int) -> list[tuple[int, ...]]:
+        """On the flop, turn and river in the order they come: every card is the turn equally often, and the river too."""
+        if len(self.board) != 3:
+            return super()._sample(samples, seed)
+        rng, live = np.random.default_rng(seed), [c for c in range(52) if c not in self.board]
+        shifts = rng.permutation(np.arange(1, len(live)))[:max(1, round(samples / len(live)))]
+        cards = rng.permutation(live)
+        return [(int(a), int(b)) for shift in shifts for a, b in zip(cards, np.roll(cards, shift))]
+
     def _grow(self, sizing: MultiSizing) -> None:
         """Betting trees under the ends of the street, as one forest."""
         n, dead, big_blind, stacks = self.players, self.dead, self.big_blind, self.stacks

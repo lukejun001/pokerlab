@@ -22,12 +22,22 @@ def some_range(seed, hands):
 
 
 @pytest.mark.parametrize("board", [TURN, TURN[:3]])
-def test_without_betting_on_the_next_street_the_hand_is_checked_down(board):
+def test_without_betting_on_the_next_street_the_hand_is_checked_down(board, monkeypatch):
+    monkeypatch.setattr(AheadSolver, "_sample", MultiwaySolver._sample)  # the same runouts for both
     spot = (board, [some_range(k, 200) for k in range(3)], (30, 30, 30), (230, 130, 230), 10, 0, SMALL, 1.0)
     plain, ahead = MultiwaySolver(*spot), AheadSolver(*spot, next_sizing=MultiSizing(bets=(), raises=(), max_raises=0, closed=True))
     plain.iterate(15)
     ahead.iterate(15)
     assert ahead.open and all(np.allclose(plain.average(p), ahead.average(p), atol=5e-3) for p in range(3))
+
+
+def test_on_the_flop_every_card_is_the_turn_equally_often():
+    """Not the lower of two cards, as unordered runouts would have it."""
+    solver = AheadSolver(TURN[:3], [some_range(k, 50) for k in range(3)], (30, 30, 30), (230, 230, 230), 0, 0, SMALL, 1.0, samples=98)
+    live = [c for c in range(52) if c not in TURN[:3]]
+    assert len(set(solver.runouts)) == 98 and all(a != b for a, b in solver.runouts)
+    for street in (0, 1):
+        assert sorted(r[street] for r in solver.runouts) == sorted(live * 2)
 
 
 def test_values_match_playing_out_every_hand():
