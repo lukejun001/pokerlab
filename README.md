@@ -327,9 +327,9 @@ is the yardstick throughout.
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
 | Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
-| Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
+| Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 45, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 34bb, 60 to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off) | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off) | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -528,7 +528,7 @@ cores gave about 160 million deals:
 .venv/bin/python -m pokerlab.solver.blueprint --minutes 180 --threads 3 --out results/my_blueprint.npz --checkpoint results/my_blueprint_state.npz
 ```
 
-**Other stack sizes.** There are blueprints for 10, 20, 100 and 200bb, and each
+**Other stack sizes.** There are blueprints for 10, 20, 45, 100 and 200bb, and each
 decision uses the one nearest to the effective stack (the most we can win or lose
 against the players in the pot). The same test decided which ones to keep, with
 12,000 hands per match (six players, equal stacks, 100-hand sessions):
@@ -537,12 +537,14 @@ against the players in the pot). The same test decided which ones to keep, with
 |---|---|---|---|---|
 | 10bb | **+4.0 +/- 1.7** | +15.4 +/- 3.8 | +10.7 +/- 2.8 | **+4.7 +/- 3.3** |
 | 20bb | **+3.6 +/- 2.6** | +20.3 +/- 6.3 | +19.9 +/- 3.8 | +0.4 +/- 6.3 |
+| 45bb | **+6.8 +/- 4.3** | +45.0 +/- 13.4 | +32.8 +/- 9.7 | +12.1 +/- 12.9 |
 | 200bb | **+36.6 +/- 15.9** | +121.7 +/- 42.6 | +65.7 +/- 30.1 | +56.0 +/- 56.5 |
 
 The 20bb row is a second attempt on new deals: after 22 million training deals the
 blueprint scored -4.8 +/- 8.3 against the built-in opponents, and was trained to 282
-million. A 45bb blueprint is not in yet: +3.9 +/- 4.9 at one table is not a clear
-win. Between 34 and 60bb, and above 340bb, the hand goes to `EquityStrategy`.
+million. The one-table match at 45bb is also a second one, on 24,000 new hands: the first
+12,000 gave +3.9 +/- 4.9, not a clear win. Every stack up to 340bb is now within reach
+of a blueprint; above that the hand goes to `EquityStrategy`.
 Uneven stacks have only unit tests, not matches. `--stack` and `--preflop-raises`
 train other depths.
 
@@ -563,6 +565,8 @@ what it wins is a lower bound on how exploitable the strategy is:
 | `blueprint`, real tables | `trained` | -0.6 +/- 5.0 | 60,000 |
 | `blueprint?resolve=false` (raise sizes rounded to the nearest solved one) | `sizes` | **+88.7 +/- 16.5** | 12,000 |
 | `blueprint` (now) | `sizes` | **-32.1 +/- 21.3** | 12,000 |
+| `blueprint?search=true` (solves live) | `lbr` | +2.0 +/- 15.9 | 12,000 |
+| `exploit` (the complete bot) | `lbr` | +2.6 +/- 14.0 | 12,000 |
 | `exploit` with 2 solver iterations (sanity check) | `lbr` | **+155.4 +/- 17.5** | 12,000 |
 
 The `sizes` rows found a real hole: the bot answered a 100bb all-in like a normal
@@ -574,6 +578,11 @@ flop, heads-up pots were already solved with the real pot and stacks; in larger
 pots an odd size hands the decision to `EquityStrategy`. `sizes` loses now because
 it believes its own estimates, which assume hands are checked down; that is not
 proof that no size works.
+
+Against the bots that solve live, `lbr` found no clear win: the results are consistent
+with zero, but also with a loss of up to about 17 bb/100. The same attack takes 155
+from a crippled solver, so it does find large holes. A stronger attack could still
+find more.
 
 **Other experiments.** Recalibrating the 100bb preflop model with twice the
 flops: two independent runs disagreed on 25-31% of hands, worth about

@@ -91,7 +91,7 @@ DATA = Path(__file__).parent.parent / "solver" / "data"
 DEFAULT = DATA / "blueprint_100.npz"
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=6)  # room for every packaged depth
 def load_blueprint(path: str) -> Blueprint:
     return Blueprint(path)
 
