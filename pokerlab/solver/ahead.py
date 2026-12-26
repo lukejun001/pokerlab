@@ -21,7 +21,7 @@ from numba import njit
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.abstraction import board_buckets
-from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _flat, _reaches, _showdowns, build_tree
+from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _flat, _showdowns, build_tree
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS
 
 NEXT = MultiSizing(bets=(0.7,), raises=(), max_raises=1, all_in=0.7, closed=True)
@@ -78,11 +78,10 @@ class AheadSolver(MultiwaySolver):
         self.next_regrets, self.next_sums, self.next_sigma = tables, *([np.zeros_like(t) for t in tables] for _ in range(2))
         self.reach = [np.zeros((self.sizes[p] + len(self.next_parent[p]), len(self.combos[p])), np.float32)
                       for p in range(self.players)]
-        self.spare = self._spare()
         rows = [len(r) for r in self.reach]
         self.next_base = [np.array(np.cumsum([0] + [0 if q == p else rows[q] for q in range(self.players)])[:-1], np.int64)
                           for p in range(self.players)]
-        self.work = [np.zeros((3, sum(rows) - rows[p], len(self.combos[p])), np.float32) for p in range(self.players)]
+        self._buffers()
         self.next_values = [np.zeros((len(self.next_player), len(self.combos[p])), np.float32) for p in range(self.players)]
 
     # --- the next street ----------------------------------------------------------------
@@ -185,39 +184,25 @@ class AheadSolver(MultiwaySolver):
         for q in range(n):
             self._match_next(q)
         for k in runs:
-            mass[:] = wins[:] = ties[:] = 0
             for q in range(n):
-                if q == p and not train:
-                    continue
-                _reach_next(self.next_parent[q], self.next_sigma[q], self.group[q][k], self.reach[q], self.sizes[q])
-                if q == p:
-                    continue
-                at = slice(base[q], base[q] + len(self.reach[q]))
-                _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q],
-                         self.same[p][q], self.reach[q], mass[at], wins[at], ties[at], self.spare)
-            _showdowns(self.closed, self.seq_at, n, p, *self.closed_layers, mass, wins, ties, base, shows)
-            after[self.next_ends[p]] = 0
-            _flat(self.next_ends[p], self.next_seq, n, p, self.next_won[p], mass, base, after)
-            _showdowns(self.next_shows[p], self.next_seq, n, p, *self.next_layers[p], mass, wins, ties, base, after)
+                if q != p or train:
+                    _reach_next(self.next_parent[q], self.next_sigma[q], self.group[q][k], self.reach[q], self.sizes[q])
+            on = self._on(p, base)
+            for q in range(n):
+                if q != p:
+                    at = slice(base[q], base[q] + len(self.reach[q]))
+                    _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q],
+                             self.same[p][q], self.reach[q], on[at], mass[at], wins[at], ties[at], self.spare)
+            _showdowns(self.closed, self.seq_at, n, p, *self.closed_layers, mass, wins, ties, base, on, shows)
+            _flat(self.next_ends[p], self.next_seq, n, p, self.next_won[p], mass, base, on, after)
+            _showdowns(self.next_shows[p], self.next_seq, n, p, *self.next_layers[p], mass, wins, ties, base, on, after)
             _back_next(self.next_mine[p], player, first, count, children, row, self.next_seq, p, self.next_sigma[p],
                        self.group[p][k], self.ranges[p] * self.live[p][k], self.reach[p], after, regrets, sums, train)
             shows[leaves] += after[self.next_roots[roots]]
-        for q in range(n):  # chances to face each range regardless of the runout
-            if q != p:
-                at = slice(base[q], base[q] + self.sizes[q])
-                self._mass(p, q, mass[at])
-        _flat(self.ends, self.seq_at, n, p, self.won[p], mass, base, values)
-        seen = np.maximum(self.live[p][list(runs)].sum(axis=0), 1)
-        values[self.shows] += shows[self.shows] / (seen * self.clear).astype(np.float32)
+        self._pay(p, runs, shows, on, base, mass, wins, ties)
         if train:
             self._update = regrets, sums
         return values
-
-    def _mass(self, p: int, q: int, out: np.ndarray) -> None:
-        w = np.ascontiguousarray(self.reach[q][:self.sizes[q]].T)
-        x = np.empty((len(self.combos[p]), w.shape[1]), np.float32)
-        ck.mass_kernel(self.c1[p], self.c2[p], self.same[p][q], self.c1[q], self.c2[q], w, x)
-        out[:] = np.maximum(x.T, 0)
 
     def _train(self, p: int, runs, weight: float, discount: float) -> None:
         values = self._sweep(p, runs, train=True)

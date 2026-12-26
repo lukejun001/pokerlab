@@ -32,7 +32,7 @@ from numba import njit
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS, card_mask, runouts
 
-DECISION, END = 0, 1
+BLOCK = 32  # sequences handled together, see ``_against``
 
 
 @dataclass(frozen=True)
@@ -152,93 +152,104 @@ def build_tree(paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_
 
 
 @njit(cache=True, fastmath=True)
-def _flip(x, out, block=16):
-    """``out = x.T``, a few rows at a time (long strides are slow)."""
-    for s0 in range(0, out.shape[0], block):
-        s1 = min(s0 + block, out.shape[0])
-        for h in range(out.shape[1]):
-            for s in range(s0, s1):
-                out[s, h] = x[h, s]
+def _played(reach, on):
+    """Mark the sequences that some hand takes; whatever follows the others is worth nothing.
+
+    Rare is not never: the answer to a rare action is what keeps it rare, so it has to be learned."""
+    for s in range(reach.shape[0]):
+        total = reach.dtype.type(0)
+        for h in range(reach.shape[1]):
+            total += reach[s, h]
+        on[s] = total > 0
 
 
 @njit(cache=True, fastmath=True)
-def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2o, same, reach, mass, wins, ties, work):
-    """For every hand and every opponent sequence (rows of ``reach``): the weight it can face, beat and tie.
+def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2o, same, reach, on, mass, wins, ties, work):
+    """For every hand and every opponent sequence (rows of ``reach``) that is ``on``: the weight it can face, beat and tie.
 
     ``order``/``rank`` list each side's hands from weakest to strongest; the first ``live`` of them count
-    (the others collide with the runout). One sweep adds the opponent's hands from the weakest up.
-    ``work``: a spare buffer of ``seqs * (opponent hands + 3 * hands)`` or more."""
-    seqs, n_o, n_p = reach.shape[0], reach.shape[1], mass.shape[1]
+    (the others collide with the runout). One sweep adds the opponent's hands from the weakest up, for a
+    block of sequences at a time that fits the processor's cache. ``work``: a spare buffer of
+    ``BLOCK * (opponent hands + 3 * hands)`` or more."""
+    n_o, n_p = reach.shape[1], mass.shape[1]
     zero = reach.dtype.type(0)
-    w = work[:n_o * seqs].reshape((n_o, seqs))
-    _flip(reach, w)
-    out = work[n_o * seqs:(n_o + 3 * n_p) * seqs].reshape((3, n_p, seqs))
-    out[:] = zero
     dead = np.ones(n_o, np.bool_)
     for j in range(live_o):
         dead[order_o[j]] = False
-    total, cards = np.zeros(seqs, reach.dtype), np.zeros((52, seqs), reach.dtype)
-    i = j = 0
-    while i < live_p:
-        r, end = rank_p[i], i
-        while end < live_p and rank_p[end] == r:
-            end += 1
-        for equal in (False, True):
-            while j < live_o and (rank_o[j] < r or equal and rank_o[j] == r):
-                h = order_o[j]
-                a, b = c1o[h], c2o[h]
-                for s in range(seqs):
-                    x = w[h, s]
-                    total[s] += x
-                    cards[a, s] += x
-                    cards[b, s] += x
-                j += 1
-            for k in range(i, end):
-                h = order_p[k]
-                a, b, own = c1p[h], c2p[h], same[h]
-                if not equal:
-                    for s in range(seqs):
-                        out[1, h, s] = max(total[s] - cards[a, s] - cards[b, s], zero)
-                    continue
-                for s in range(seqs):
-                    out[2, h, s] = total[s] - cards[a, s] - cards[b, s] - out[1, h, s]
-                if own >= 0 and not dead[own]:  # our own two cards: subtracted twice, and a tie
-                    for s in range(seqs):
-                        out[2, h, s] += w[own, s]
-                for s in range(seqs):
-                    out[2, h, s] = max(out[2, h, s], zero)
-        i = end
-    while j < live_o:
-        h = order_o[j]
-        a, b = c1o[h], c2o[h]
-        for s in range(seqs):
-            x = w[h, s]
-            total[s] += x
-            cards[a, s] += x
-            cards[b, s] += x
-        j += 1
-    for k in range(live_p):
-        h = order_p[k]
-        a, b, own = c1p[h], c2p[h], same[h]
-        for s in range(seqs):
-            out[0, h, s] = total[s] - cards[a, s] - cards[b, s]
-        if own >= 0 and not dead[own]:
+    rows = np.flatnonzero(on)
+    for block in range(0, len(rows), BLOCK):
+        ids = rows[block:block + BLOCK]
+        seqs = len(ids)
+        w = work[:n_o * seqs].reshape((n_o, seqs))
+        out = work[n_o * seqs:(n_o + 3 * n_p) * seqs].reshape((3, n_p, seqs))
+        for h in range(n_o):
             for s in range(seqs):
-                out[0, h, s] += w[own, s]
-        for s in range(seqs):
-            out[0, h, s] = max(out[0, h, s], zero)
-    _flip(out[0], mass)
-    _flip(out[1], wins)
-    _flip(out[2], ties)
+                w[h, s] = reach[ids[s], h]
+        out[:] = zero
+        total, cards = np.zeros(seqs, reach.dtype), np.zeros((52, seqs), reach.dtype)
+        i = j = 0
+        while i < live_p or j < live_o:
+            r, end = rank_p[i] if i < live_p else np.iinfo(np.int64).max, i
+            while end < live_p and rank_p[end] == r:
+                end += 1
+            for equal in (False, True):
+                while j < live_o and (rank_o[j] < r or equal and rank_o[j] == r):
+                    h = order_o[j]
+                    a, b = c1o[h], c2o[h]
+                    for s in range(seqs):
+                        x = w[h, s]
+                        total[s] += x
+                        cards[a, s] += x
+                        cards[b, s] += x
+                    j += 1
+                for k in range(i, end):
+                    h = order_p[k]
+                    a, b, own = c1p[h], c2p[h], same[h]
+                    if not equal:
+                        for s in range(seqs):
+                            out[1, h, s] = max(total[s] - cards[a, s] - cards[b, s], zero)
+                        continue
+                    for s in range(seqs):
+                        out[2, h, s] = total[s] - cards[a, s] - cards[b, s] - out[1, h, s]
+                    if own >= 0 and not dead[own]:  # our own two cards: subtracted twice, and a tie
+                        for s in range(seqs):
+                            out[2, h, s] += w[own, s]
+                    for s in range(seqs):
+                        out[2, h, s] = max(out[2, h, s], zero)
+            i = end
+        for k in range(live_p):
+            h = order_p[k]
+            a, b, own = c1p[h], c2p[h], same[h]
+            for s in range(seqs):
+                out[0, h, s] = total[s] - cards[a, s] - cards[b, s]
+            if own >= 0 and not dead[own]:
+                for s in range(seqs):
+                    out[0, h, s] += w[own, s]
+            for s in range(seqs):
+                out[0, h, s] = max(out[0, h, s], zero)
+        for h in range(n_p):
+            for s in range(seqs):
+                mass[ids[s], h], wins[ids[s], h], ties[ids[s], h] = out[0, h, s], out[1, h, s], out[2, h, s]
+
+
+@njit(cache=True)
+def _faced(node, seq_at, players, p, base, on):
+    """Whether every opponent of ``p`` really plays to this node."""
+    for q in range(players):
+        if q != p and not on[base[q] + seq_at[node, q]]:
+            return False
+    return True
 
 
 @njit(cache=True, fastmath=True)
-def _showdowns(ends, seq_at, players, p, layer_start, layer_amount, layer_mask, mass, wins, ties, base, values):
+def _showdowns(ends, seq_at, players, p, layer_start, layer_amount, layer_mask, mass, wins, ties, base, on, values):
     """Add every showdown's winnings (``base`` + sequence picks an opponent's row of ``mass``/``wins``/``ties``)."""
     hands = values.shape[1]
     c = np.empty((players, hands), values.dtype)
     for e in range(len(ends)):
         node = ends[e]
+        if not _faced(node, seq_at, players, p, base, on):
+            continue
         for l in range(layer_start[e], layer_start[e + 1]):
             mask, amount = layer_mask[l], layer_amount[l]
             if not (mask >> p) & 1:
@@ -270,11 +281,14 @@ def _showdowns(ends, seq_at, players, p, layer_start, layer_amount, layer_mask, 
 
 
 @njit(cache=True, fastmath=True)
-def _flat(ends, seq_at, players, p, gain, mass, base, values):
+def _flat(ends, seq_at, players, p, gain, mass, base, on, values):
     """``values[end] = gain[end] *`` the weight of all opponents together."""
     hands = values.shape[1]
     for e in range(len(ends)):
         node = ends[e]
+        if gain[e] == 0 or not _faced(node, seq_at, players, p, base, on):
+            values[node] = 0
+            continue
         for h in range(hands):
             values[node, h] = gain[e]
         for q in range(players):
@@ -347,7 +361,7 @@ class MultiwaySolver:
         self.sigma = [np.zeros(s, np.float32) for s in shape]
         self.reach = [np.zeros((self.sizes[p], len(self.combos[p])), np.float32) for p in range(n)]
         self.values = [np.zeros((len(self.nodes), len(self.combos[p])), np.float32) for p in range(n)]
-        self.spare = self._spare()
+        self._buffers()
         self.runouts = runouts(self.board, samples, seed)
         self.runs = min(runs, len(self.runouts))
         self.orders = [self._order(r) for r in self.runouts]
@@ -362,8 +376,11 @@ class MultiwaySolver:
         self.decks = [np.zeros(0, np.int64)] * n
         self.iterations = 0
 
-    def _spare(self) -> np.ndarray:
-        return np.empty(4 * max(len(r) for r in self.reach) * max(len(c) for c in self.combos), np.float32)
+    def _buffers(self) -> None:
+        """Reused memory: weights of all opponents' sequences against each player's hands, and room for ``_against``."""
+        rows, hands = [len(r) for r in self.reach], [len(c) for c in self.combos]
+        self.work = [np.zeros((3, sum(rows) - rows[p], hands[p]), np.float32) for p in range(self.players)]
+        self.spare = np.empty(4 * BLOCK * max(hands), np.float32)
 
     @staticmethod
     def _match(a, b) -> np.ndarray:
@@ -413,40 +430,48 @@ class MultiwaySolver:
 
     def _sweep(self, p: int, runs) -> np.ndarray:
         """Values of every end of the street for player ``p`` against the current ``reach`` of the others."""
-        n, hands = self.players, len(self.combos[p])
-        base = self.base[p]
-        rows = sum(self.sizes[q] for q in range(n) if q != p)
-        values = self.values[p]
+        n, hands, base = self.players, len(self.combos[p]), self.base[p]
+        values, river = self.values[p], len(self.board) == 5
         values[self.ends] = 0
-        shows = np.zeros((len(self.nodes) if len(runs) > 1 or self.clear < 1 else 0, hands), np.float32)
-        mass, wins, ties = (np.zeros((rows, hands), np.float32) for _ in range(3))
-        river = len(self.board) == 5
+        shows = values if river else np.zeros((len(self.nodes), hands), np.float32)
+        mass, wins, ties = self.work[p]
+        on = self._on(p, base)
         for k in runs:
-            if not river:
-                mass[:] = wins[:] = ties[:] = 0
             for q in range(n):
                 if q == p:
                     continue
                 at = slice(base[q], base[q] + self.sizes[q])
                 _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q],
-                         self.same[p][q], self.reach[q], mass[at], wins[at], ties[at], self.spare)
+                         self.same[p][q], self.reach[q], on[at], mass[at], wins[at], ties[at], self.spare)
             if not river:
-                _showdowns(self.shows, self.seq_at, n, p, *self.layers, mass, wins, ties, base, shows)
+                _showdowns(self.shows, self.seq_at, n, p, *self.layers, mass, wins, ties, base, on, shows)
+        self._pay(p, runs, shows, on, base, mass, wins, ties)
+        return values
+
+    def _on(self, p: int, base) -> np.ndarray:
+        """Which of the opponents' sequences are played at all."""
+        on = np.zeros(len(self.work[p][0]), np.bool_)
+        for q in range(self.players):
+            if q != p:
+                _played(self.reach[q], on[base[q]:base[q] + len(self.reach[q])])
+        return on
+
+    def _pay(self, p: int, runs, shows, on, base, mass, wins, ties) -> None:
+        """Chips won and lost at the street's ends, from the showdowns of each runout (``shows``) and the money put in."""
+        n, values, river = self.players, self.values[p], len(self.board) == 5
         if not river:  # chances to face each range regardless of the runout
             for q in range(n):
                 if q != p:
-                    at = slice(base[q], base[q] + self.sizes[q])
-                    self._mass(p, q, mass[at])
-        _flat(self.ends, self.seq_at, n, p, self.won[p], mass, base, values)
+                    self._mass(p, q, mass[base[q]:base[q] + self.sizes[q]])
+        _flat(self.ends, self.seq_at, n, p, self.won[p], mass, base, on, values)
         if river:
-            _showdowns(self.shows, self.seq_at, n, p, *self.layers, mass, wins, ties, base, values)
+            _showdowns(self.shows, self.seq_at, n, p, *self.layers, mass, wins, ties, base, on, values)
         else:
             seen = np.maximum(self.live[p][list(runs)].sum(axis=0), 1)
             values[self.shows] += shows[self.shows] / (seen * self.clear).astype(np.float32)
-        return values
 
     def _mass(self, p: int, q: int, out: np.ndarray) -> None:
-        w = np.ascontiguousarray(self.reach[q].T)
+        w = np.ascontiguousarray(self.reach[q][:self.sizes[q]].T)
         x = np.empty((len(self.combos[p]), w.shape[1]), np.float32)
         ck.mass_kernel(self.c1[p], self.c2[p], self.same[p][q], self.c1[q], self.c2[q], w, x)
         out[:] = np.maximum(x.T, 0)
