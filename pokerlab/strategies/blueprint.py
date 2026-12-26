@@ -25,7 +25,8 @@ opponent's observed tendencies, more so the longer it has watched them.
 
 With ``multiway=S`` pots with three or four players are solved live too
 (``strategies.multiway``), from street ``S`` on (1 flop, 2 turn, 3 river) and wherever
-the tree has no answer; 0 turns that off.
+the tree has no answer; 0 turns that off. ``multiway_ahead=false`` makes those solves
+expect no betting on later streets.
 
     blueprint?exploit=true
     blueprint?path=results/my_blueprint.npz
@@ -248,7 +249,8 @@ class BlueprintStrategy(Strategy):
 
     def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool = False,
-                 solver: dict | None = None, resolve: bool = True, multiway: int = 0) -> None:
+                 solver: dict | None = None, resolve: bool = True, multiway: int = 0,
+                 multiway_ahead: bool = True) -> None:
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
@@ -259,7 +261,7 @@ class BlueprintStrategy(Strategy):
         self.stats: Counter = Counter()
         self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
         self.multiway = multiway
-        self.live = MultiwayPlay(self) if multiway else None
+        self.live = MultiwayPlay(self, ahead=multiway_ahead) if multiway else None
         self.search = None
         if search or exploit:
             kind = ExploitStrategy if exploit else GTOStrategy

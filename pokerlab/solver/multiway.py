@@ -44,6 +44,7 @@ class MultiSizing:
     max_raises: int = 2  # bets and raises on the street before only all-in remains
     all_in: float = 2.0  # all-in is an option when it is at most this many pots
     commit: float = 0.7  # sizes that put in more than this share of the stack become all-in
+    closed: bool = False  # after ``max_raises`` not even all-in is left: only fold or call
 
 
 @dataclass
@@ -57,11 +58,13 @@ class MultiNode:
 
 
 def build_tree(paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_blind: float,
-               path: tuple[tuple[int, str, float], ...] = (), max_nodes: int = 20000) -> tuple[list[MultiNode], list[int]]:
+               path: tuple[tuple[int, str, float], ...] = (), max_nodes: int = 20000,
+               folded: tuple[bool, ...] | None = None) -> tuple[list[MultiNode], list[int]]:
     """The street's tree, and the nodes the real actions in ``path`` lead through (ending where it stands now).
 
     ``paid`` and ``stacks`` are whole-hand chips put in so far and at most; ``dead`` is money of players who
     folded before this street. ``path`` holds ``(player, "fold" | "call" | "raise", whole-hand chips after it)``.
+    ``folded`` marks players who are out from the start. ``to_act`` -1 is the first player able to act.
     """
     n = len(paid)
     start = max(paid)
@@ -107,7 +110,7 @@ def build_tree(paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_
                     t = level + max(f * pot, last, big_blind)
                     if t < paid[p] + sizing.commit * (top - paid[p]):
                         targets.append(t)
-            if top - level <= sizing.all_in * pot or not targets:
+            if (raises < sizing.max_raises or not sizing.closed) and (top - level <= sizing.all_in * pot or not targets):
                 targets.append(top)
         real_raise = real and real[1] == "raise"
         if real_raise:
@@ -143,67 +146,90 @@ def build_tree(paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_
                                         new_raises, new_last, step + 1 if k == chosen else -1))
         return me
 
-    expand(to_act, list(map(float, paid)), [False] * n, [False] * n, 0, 0.0, 0)
+    paid, out = list(map(float, paid)), list(folded or [False] * n)
+    expand(following(n - 1, paid, out, [False] * n) if to_act < 0 else to_act, paid, out, [False] * n, 0, 0.0, 0)
     return nodes, trail
 
 
 @njit(cache=True, fastmath=True)
-def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2o, same, reach, mass, wins, ties):
+def _flip(x, out, block=16):
+    """``out = x.T``, a few rows at a time (long strides are slow)."""
+    for s0 in range(0, out.shape[0], block):
+        s1 = min(s0 + block, out.shape[0])
+        for h in range(out.shape[1]):
+            for s in range(s0, s1):
+                out[s, h] = x[h, s]
+
+
+@njit(cache=True, fastmath=True)
+def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2o, same, reach, mass, wins, ties, work):
     """For every hand and every opponent sequence (rows of ``reach``): the weight it can face, beat and tie.
 
     ``order``/``rank`` list each side's hands from weakest to strongest; the first ``live`` of them count
-    (the others collide with the runout)."""
-    seqs = reach.shape[0]
+    (the others collide with the runout). One sweep adds the opponent's hands from the weakest up.
+    ``work``: a spare buffer of ``seqs * (opponent hands + 3 * hands)`` or more."""
+    seqs, n_o, n_p = reach.shape[0], reach.shape[1], mass.shape[1]
     zero = reach.dtype.type(0)
-    w = np.empty((live_o, seqs), reach.dtype)
-    a_o, b_o = np.empty(live_o, np.int64), np.empty(live_o, np.int64)
-    at = np.full(len(c1o), -1, np.int64)
+    w = work[:n_o * seqs].reshape((n_o, seqs))
+    _flip(reach, w)
+    out = work[n_o * seqs:(n_o + 3 * n_p) * seqs].reshape((3, n_p, seqs))
+    out[:] = zero
+    dead = np.ones(n_o, np.bool_)
     for j in range(live_o):
-        h = order_o[j]
-        a_o[j], b_o[j], at[h] = c1o[h], c2o[h], j
-    for s in range(seqs):
-        for j in range(live_o):
-            w[j, s] = reach[s, order_o[j]]
-    below, upto = np.zeros(seqs, reach.dtype), np.zeros(seqs, reach.dtype)
-    cards_below, cards_upto = np.zeros((52, seqs), reach.dtype), np.zeros((52, seqs), reach.dtype)
+        dead[order_o[j]] = False
     total, cards = np.zeros(seqs, reach.dtype), np.zeros((52, seqs), reach.dtype)
-    for j in range(live_o):
-        a, b = a_o[j], b_o[j]
+    i = j = 0
+    while i < live_p:
+        r, end = rank_p[i], i
+        while end < live_p and rank_p[end] == r:
+            end += 1
+        for equal in (False, True):
+            while j < live_o and (rank_o[j] < r or equal and rank_o[j] == r):
+                h = order_o[j]
+                a, b = c1o[h], c2o[h]
+                for s in range(seqs):
+                    x = w[h, s]
+                    total[s] += x
+                    cards[a, s] += x
+                    cards[b, s] += x
+                j += 1
+            for k in range(i, end):
+                h = order_p[k]
+                a, b, own = c1p[h], c2p[h], same[h]
+                if not equal:
+                    for s in range(seqs):
+                        out[1, h, s] = max(total[s] - cards[a, s] - cards[b, s], zero)
+                    continue
+                for s in range(seqs):
+                    out[2, h, s] = total[s] - cards[a, s] - cards[b, s] - out[1, h, s]
+                if own >= 0 and not dead[own]:  # our own two cards: subtracted twice, and a tie
+                    for s in range(seqs):
+                        out[2, h, s] += w[own, s]
+                for s in range(seqs):
+                    out[2, h, s] = max(out[2, h, s], zero)
+        i = end
+    while j < live_o:
+        h = order_o[j]
+        a, b = c1o[h], c2o[h]
         for s in range(seqs):
-            x = w[j, s]
+            x = w[h, s]
             total[s] += x
             cards[a, s] += x
             cards[b, s] += x
-    lo = hi = 0
-    for i in range(live_p):
-        r = rank_p[i]
-        while lo < live_o and rank_o[lo] < r:
-            a, b = a_o[lo], b_o[lo]
-            for s in range(seqs):
-                x = w[lo, s]
-                below[s] += x
-                cards_below[a, s] += x
-                cards_below[b, s] += x
-            lo += 1
-        while hi < live_o and rank_o[hi] <= r:
-            a, b = a_o[hi], b_o[hi]
-            for s in range(seqs):
-                x = w[hi, s]
-                upto[s] += x
-                cards_upto[a, s] += x
-                cards_upto[b, s] += x
-            hi += 1
-        h = order_p[i]
-        a, b = c1p[h], c2p[h]
-        k = at[same[h]] if same[h] >= 0 else -1
+        j += 1
+    for k in range(live_p):
+        h = order_p[k]
+        a, b, own = c1p[h], c2p[h], same[h]
         for s in range(seqs):
-            own = w[k, s] if k >= 0 else zero  # our own two cards: subtracted twice, and a tie
-            m = total[s] - cards[a, s] - cards[b, s] + own
-            win = below[s] - cards_below[a, s] - cards_below[b, s]
-            tie = upto[s] - cards_upto[a, s] - cards_upto[b, s] + own - win
-            mass[s, h] = max(m, zero)
-            wins[s, h] = max(win, zero)
-            ties[s, h] = max(tie, zero)
+            out[0, h, s] = total[s] - cards[a, s] - cards[b, s]
+        if own >= 0 and not dead[own]:
+            for s in range(seqs):
+                out[0, h, s] += w[own, s]
+        for s in range(seqs):
+            out[0, h, s] = max(out[0, h, s], zero)
+    _flip(out[0], mass)
+    _flip(out[1], wins)
+    _flip(out[2], ties)
 
 
 @njit(cache=True, fastmath=True)
@@ -274,6 +300,7 @@ class MultiwaySolver:
     def __init__(self, board, ranges, paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_blind: float,
                  path=(), min_weight: float = 1e-3, runs: int = 4, samples: int = 48, seed: int = 0) -> None:
         self.board, self.players = tuple(board), len(paid)
+        self.dead, self.stacks, self.big_blind = dead, tuple(map(float, stacks)), big_blind
         n = self.players
         self.nodes, self.trail = build_tree(paid, stacks, dead, to_act, sizing, big_blind, tuple(path))
         self.start = tuple(map(float, paid))
@@ -320,6 +347,7 @@ class MultiwaySolver:
         self.sigma = [np.zeros(s, np.float32) for s in shape]
         self.reach = [np.zeros((self.sizes[p], len(self.combos[p])), np.float32) for p in range(n)]
         self.values = [np.zeros((len(self.nodes), len(self.combos[p])), np.float32) for p in range(n)]
+        self.spare = self._spare()
         self.runouts = runouts(self.board, samples, seed)
         self.runs = min(runs, len(self.runouts))
         self.orders = [self._order(r) for r in self.runouts]
@@ -331,7 +359,11 @@ class MultiwaySolver:
         for k in range(5 - len(self.board)):
             self.clear *= (unseen - 2 * n - k) / (unseen - 2 - k)
         self.rng = np.random.default_rng(seed)
+        self.decks = [np.zeros(0, np.int64)] * n
         self.iterations = 0
+
+    def _spare(self) -> np.ndarray:
+        return np.empty(4 * max(len(r) for r in self.reach) * max(len(c) for c in self.combos), np.float32)
 
     @staticmethod
     def _match(a, b) -> np.ndarray:
@@ -340,19 +372,22 @@ class MultiwaySolver:
         return at[a]
 
     def _ends(self, dead: float) -> None:
-        """Ends of the street: what each player has paid, and the pot in layers with who can win them."""
-        n = self.players
         self.ends = np.array([i for i, x in enumerate(self.nodes) if x.player < 0], np.int64)
-        self.won, shows, starts, amounts, masks = np.zeros((n, len(self.ends))), [], [0], [], []
-        for e, i in enumerate(self.ends):
-            node = self.nodes[i]
+        self.won, self.shows, self.layers = self._settle([self.nodes[i] for i in self.ends], self.ends, dead)
+
+    def _settle(self, ends: list[MultiNode], ids, dead: float) -> tuple:
+        """Ends of the betting: what each player has paid, which of them are showdowns, and their pots in layers
+        with who can win them."""
+        n = self.players
+        won, shows, starts, amounts, masks = np.zeros((n, len(ends))), [], [0], [], []
+        for e, node in enumerate(ends):
             alive = [q for q in range(n) if not node.folded[q]]
             for q in range(n):
-                self.won[q, e] = self.start[q] - node.paid[q]
+                won[q, e] = self.start[q] - node.paid[q]
             if len(alive) == 1:
-                self.won[alive[0], e] += dead + sum(node.paid)
+                won[alive[0], e] += dead + sum(node.paid)
                 continue
-            shows.append(i)
+            shows.append(ids[e])
             below, extra = 0.0, dead
             for level in sorted({node.paid[q] for q in alive}):
                 amount = sum(min(x, level) - min(x, below) for x in node.paid)
@@ -362,9 +397,8 @@ class MultiwaySolver:
                 masks.append(sum(1 << q for q in alive if node.paid[q] >= level - 1e-9))
                 below, extra = level, 0.0
             starts.append(len(amounts))
-        self.shows = np.array(shows, np.int64)
-        self.layers = (np.array(starts, np.int64), np.array(amounts, np.float32), np.array(masks, np.int64))
-        self.won = self.won.astype(np.float32)
+        layers = (np.array(starts, np.int64), np.array(amounts, np.float32), np.array(masks, np.int64))
+        return won.astype(np.float32), np.array(shows, np.int64), layers
 
     def _order(self, runout) -> list[tuple[np.ndarray, np.ndarray, int]]:
         board = np.array([self.board + tuple(runout)], np.int64)
@@ -395,7 +429,7 @@ class MultiwaySolver:
                     continue
                 at = slice(base[q], base[q] + self.sizes[q])
                 _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q],
-                         self.same[p][q], self.reach[q], mass[at], wins[at], ties[at])
+                         self.same[p][q], self.reach[q], mass[at], wins[at], ties[at], self.spare)
             if not river:
                 _showdowns(self.shows, self.seq_at, n, p, *self.layers, mass, wins, ties, base, shows)
         if not river:  # chances to face each range regardless of the runout
@@ -435,10 +469,18 @@ class MultiwaySolver:
             for p in range(self.players):
                 for q in range(self.players):
                     ck.match_all(kind, player, count, row, q, self.regrets[q], self.sigma[q])
-                    _reaches(self.parents[q], self.sigma[q], self.reach[q])
-                runs = self.rng.choice(len(self.runouts), self.runs, replace=False)
-                values = self._sweep(p, runs)
-                self._back(p, self.sigma[p], values, (t / 10) ** 3, past / (past + 1), ck.TRAIN)
+                    _reaches(self.parents[q], self.sigma[q], self.reach[q][:self.sizes[q]])
+                self._train(p, self._deal(p), (t / 10) ** 3, past / (past + 1))
+
+    def _deal(self, p: int) -> np.ndarray:
+        """The next few runouts of player ``p``'s shuffled deck of them, so that all come up equally often."""
+        if len(self.decks[p]) < self.runs:
+            self.decks[p] = np.concatenate([self.decks[p], self.rng.permutation(len(self.runouts))])
+        out, self.decks[p] = self.decks[p][:self.runs], self.decks[p][self.runs:]
+        return np.unique(out)  # the same one can come up twice where two decks meet
+
+    def _train(self, p: int, runs, weight: float, discount: float) -> None:
+        self._back(p, self.sigma[p], self._sweep(p, runs), weight, discount, ck.TRAIN)
 
     # --- results ----------------------------------------------------------------------
 
@@ -483,7 +525,7 @@ class MultiwaySolver:
         average = [self.average(q) for q in range(self.players)]
         for q in range(self.players):
             self.reach[q][0] = self.ranges[q]
-            _reaches(self.parents[q], average[q], self.reach[q])
+            _reaches(self.parents[q], average[q], self.reach[q][:self.sizes[q]])
         for p in range(self.players):
             ends = self._sweep(p, everything).copy()
             total = 1.0

@@ -12,6 +12,9 @@ actions so far: before the flop from the blueprint (or the player's observed
 looseness, where it has no range), after it from the stored strategy or
 another solve, whichever fits the actions. Once only two players are left at the
 start of a street, the heads-up solver takes over from those ranges.
+
+Flop and turn solves expect a round of betting on the next street
+(``solver.ahead``); with ``ahead=False`` they expect the hand to be checked down.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import numpy as np
 from pokerlab.agents.heuristics import check_or_call, check_or_fold, raise_to
 from pokerlab.engine.actions import Action, ActionType
 from pokerlab.engine.observations import Observation, Street
+from pokerlab.solver.ahead import AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
@@ -38,9 +42,9 @@ def sizing(street: int, players: int) -> MultiSizing:
 
 
 class MultiwayPlay:
-    def __init__(self, table, iterations: int = 60, max_players: int = 4) -> None:
+    def __init__(self, table, iterations: int = 60, max_players: int = 4, ahead: bool = True) -> None:
         self.table = table  # the BlueprintStrategy that asks
-        self.iterations, self.max_players = iterations, max_players
+        self.iterations, self.max_players, self.ahead = iterations, max_players, ahead
         self.hand_id: int | None = None
         self.known: dict[int, dict[int, np.ndarray]] = {}  # street -> range of each seat at its start
 
@@ -138,10 +142,11 @@ class MultiwayPlay:
         whole = self._whole(obs)
         path = self._path(obs, street, seats, paid)
         first = path[0][0] if path else seats.index(obs.seat)
-        solver = MultiwaySolver(
+        ahead = self.ahead and street < Street.RIVER
+        solver = (AheadSolver if ahead else MultiwaySolver)(
             obs.board[: 2 + street], [ranges[s] for s in seats], [paid[s] for s in seats], [whole[s] for s in seats],
             sum(paid.values()) - sum(paid[s] for s in seats), first, sizing(street, len(seats)), obs.big_blind, path,
-            min_weight=5e-3, runs=3, seed=len(obs.history))
+            min_weight=5e-3, runs=6 if ahead and len(seats) == 3 else 3, seed=len(obs.history))
         solver.iterate(self.iterations)
         self.table.stats["multiway solves"] += 1
         return solver, seats
