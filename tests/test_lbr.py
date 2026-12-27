@@ -127,7 +127,7 @@ def test_shadow_models_lbr_as_the_targets_opponent():
 def test_lbr_attacks_the_pots_a_full_table_bot_solves(target):
     """Three-handed: in heads-up pots the shadow holds the same ranges as the player it attacks."""
     fast = dict(FAST, turn_lookahead=False)
-    params = fast if target == "exploit" else {"solver": fast}
+    params = {**fast, "multiway": 0} if target == "exploit" else {"solver": fast}
     heroes = [create_agent("Experimental", f"Hero{k}", 5 + k, {"strategy": target, "strategy_params": params}) for k in (0, 1)]
     lbr = create_agent("LBR", "LBR", 7, {"target": target, "target_params": params, "extra_sizes": ()})
     config = SimulationConfig(players=3, rake={"percentage": 0, "cap": None},

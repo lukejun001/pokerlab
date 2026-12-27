@@ -102,7 +102,7 @@ pokerlab/
     exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies;
                      plays the blueprint with three to six players
     blueprint.py     BlueprintStrategy: plays the six-handed self-play solution, optionally solving live
-    multiway.py      solves pots with three or four players at the table (off by default)
+    multiway.py      solves pots with three or four players at the table (used by exploit)
   solver/
     tree.py, cfr.py  explicit game trees and CFR / CFR+
     best_response.py exact best responses and exploitability
@@ -331,9 +331,9 @@ is the yardstick throughout.
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45 |
 | Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
 | Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 45, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
-| Pots with three or four players (`solver/multiway.py`, opt-in: `exploit?multiway=1` from the flop on, 2 turn, 3 river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. Not yet shown to beat the stored blueprint in these pots, so it is off |
+| Pots with three or four players (`solver/multiway.py`, **default** in `exploit`; `multiway=0` turns it off, 2 starts on the turn, 3 on the river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. It beats the stored blueprint in these pots; see the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off) | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -522,7 +522,26 @@ built-in opponents is within the noise. The fitted bots copy how often those
 players bet, call, raise and fold, not how they think, so the last row is not a
 result against professionals. The matches had six players at 100bb: three to
 five players are untested. `EquityStrategy` stays the default
-of `simulate`, because `exploit` takes about a second of one core per hand.
+of `simulate`, because `exploit` takes about a second of one core per hand, and
+longer since it solves bigger pots live (next).
+
+**Pots with three or four players.** `exploit` used to play these from the stored
+blueprint. Now it solves them at the table, expecting a round of betting on the next
+street. The test dealt only hands in which the bot saw a flop with at least two
+others, once per version with the same cards (six players, 100bb, no rake). The
+number of pots and the rule were fixed first: gain clearly against copies of the
+current bot, and do not lose against the built-in ones.
+
+| opponents | gain over the blueprint, bb a pot | per 100 hands dealt | pots |
+|---|---|---|---|
+| five copies of the bot without it | **+0.56 +/- 0.53** | +2.3 +/- 2.2 | 2,400 |
+| the five built-in opponents | **+2.51 +/- 1.10** | +19.6 +/- 8.6 | 2,400 |
+
+Against copies the gain is only just clear. A simpler version that solves only the
+river (`multiway=3`) gained nothing against them (-0.10 +/- 0.38). It costs about 20
+seconds of one core per such pot, 4 to 8 of every 100 hands. Other stacks and table
+sizes have been checked for errors, not measured. All other six-handed results in
+this section are from before this change; `exploit?multiway=0` still plays that way.
 
 The blueprint (13 MB) is in the repository. This trains another one, played
 with `blueprint?exploit=true&path=results/my_blueprint.npz`; three hours on two

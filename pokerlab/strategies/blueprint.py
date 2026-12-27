@@ -25,8 +25,8 @@ opponent's observed tendencies, more so the longer it has watched them.
 
 With ``multiway=S`` pots with three or four players are solved live too
 (``strategies.multiway``), from street ``S`` on (1 flop, 2 turn, 3 river) and wherever
-the tree has no answer; 0 turns that off. ``multiway_ahead=false`` makes those solves
-expect no betting on later streets.
+the tree has no answer. That is off here (0) and on from the flop in ``exploit``.
+``multiway_ahead=false`` makes those solves expect no betting on later streets.
 
     blueprint?exploit=true
     blueprint?path=results/my_blueprint.npz
