@@ -144,6 +144,7 @@ class GTOStrategy(Strategy):
         self.last_error: str | None = None
         self._hand_id: int | None = None
         self._correction = 0.0
+        self._taken_over: int | None = None  # a hand handed to us after the flop (see ``take_over``)
         self._shadow = False  # True when following another player's hand (see ``track``)
 
     # --- entry points ----------------------------------------------------------
@@ -156,7 +157,7 @@ class GTOStrategy(Strategy):
             if action is not None:
                 self.stats["ring_decisions"] += 1
                 return action
-        if multiway and not (self.multiway_pots and self._heads_up_pot(obs)):
+        if multiway and not (self.multiway_pots and (self._heads_up_pot(obs) or self.plays(obs))):
             self.stats["multiway_fallback"] += 1
             return self.fallback.decide(obs)
         try:
@@ -173,6 +174,18 @@ class GTOStrategy(Strategy):
             self.stats["fallback_hands"] += 1
             self.last_error = f"{type(exc).__name__}: {exc}"
             return self.fallback.decide(obs)
+
+    def plays(self, obs: Observation) -> bool:
+        """Whether this hand was given to us by ``take_over``."""
+        return self._taken_over == obs.hand_id
+
+    def take_over(self, obs: Observation, ranges: dict[int, np.ndarray]) -> None:
+        """Play the rest of a hand that is heads-up since this street; ``ranges`` (by seat) are those at its start."""
+        self._new_multiway_hand(obs)
+        self.ranges = [np.asarray(ranges[s], float) for s in self.order]
+        self.processed = sum(a.street < obs.street for a in obs.history)
+        self.range_street = Street(obs.street - 1)
+        self._taken_over = obs.hand_id
 
     def observe_hand(self, record) -> None:
         self.fallback.observe_hand(record)

@@ -192,7 +192,7 @@ def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
     hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {
-        "postflop_iterations": 10, "turn_lookahead": False, "flop_model": False}})
+        "postflop_iterations": 10, "turn_lookahead": False, "flop_model": False, "multiway": 0}})
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     for hand in range(40):
         result = play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6,
@@ -204,6 +204,14 @@ def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
     assert (s["blueprint preflop"] > 30) == solved and (s["locked_solves"] > 0) == solved
     assert (s["fallback: stack depth"] > 30) == (not solved)
     assert hero.strategy._table.search.model.players["seat1"].hands == 40
+
+
+@pytest.mark.parametrize("spec, street", [("exploit", 1), ("exploit?multiway=0", 0), ("exploit?multiway=3", 3), ("blueprint?exploit=true", 0)])
+def test_only_exploit_solves_pots_with_three_or_four_players_unasked(spec, street):
+    strategy = create_agent("Experimental", "Hero", 3, {"strategy": spec}).strategy
+    table = strategy._blueprint(6) if spec.startswith("exploit") else strategy
+    assert table.multiway == street and (table.live is not None) == bool(street)
+    assert not street or table.live.ahead
 
 
 @pytest.mark.parametrize("stacks, solved", [
