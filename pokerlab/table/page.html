@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokerLab table</title>
+<link rel="icon" href="data:,">
+<style nonce="NONCE">
+:root { color-scheme: dark; --ink: #eef1ea; --dim: #a3b0a8; --room: #14201c; --panel: #1d2c27; --line: #33463f; --felt: #22604c; --rail: #0e1714; --gold: #f0c36a; --red: #c4362f; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--room); color: var(--ink); font: 15px/1.4 "Segoe UI", system-ui, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--dim); }
+button:disabled { opacity: .45; cursor: default; }
+button.main { background: var(--gold); border-color: var(--gold); color: #241a05; font-weight: 600; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+input, select { background: var(--rail); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+main { max-width: 1180px; margin: 0 auto; padding: 12px 16px 24px; display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+h1 { font-size: 17px; margin: 0; }
+header .space { flex: 1; }
+.dim { color: var(--dim); }
+.num { font-variant-numeric: tabular-nums; }
+#error { grid-column: 1 / -1; background: #4a1f1c; border-radius: 8px; padding: 8px 12px; }
+#table { position: relative; aspect-ratio: 16 / 10; margin-top: 26px; }
+#felt { position: absolute; inset: 13% 9%; border-radius: 999px; background: var(--felt); border: 10px solid var(--rail); }
+#middle { position: absolute; left: 50%; top: 47%; transform: translate(-50%, -50%); text-align: center; }
+#board { display: flex; gap: 6px; justify-content: center; min-height: 68px; }
+#pot { margin-top: 8px; font-weight: 600; }
+.card { width: 48px; height: 68px; border-radius: 6px; background: #fbfaf5; color: #1b1f1d; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; font-weight: 700; }
+.card b { font-size: 22px; }
+.card i { font-style: normal; font-size: 20px; }
+.card.red { color: var(--red); }
+.card.back { background: #7a3b34; border: 3px solid #e9e1cf; }
+.seat { position: absolute; transform: translate(-50%, -50%); width: 150px; text-align: center; }
+.seat .cards { display: flex; gap: 4px; justify-content: center; margin-bottom: -10px; min-height: 52px; }
+.seat .card { width: 38px; height: 52px; }
+.seat .card b { font-size: 18px; } .seat .card i { font-size: 15px; }
+.seat.me .card { width: 48px; height: 66px; }
+.box { position: relative; background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.seat.turn .box { border-color: var(--gold); }
+.seat.out .cards, .seat.out .box { opacity: .5; }
+.seat.won .box { background: #4d4020; border-color: var(--gold); }
+.name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.last { font-size: 13px; min-height: 18px; color: var(--gold); }
+.dealer { position: absolute; right: -9px; top: -9px; width: 22px; height: 22px; border-radius: 50%; background: #fbfaf5; color: #1b1f1d; font-size: 12px; font-weight: 700; line-height: 22px; }
+.kick { position: absolute; left: -9px; top: -9px; width: 24px; height: 24px; padding: 0; border-radius: 50%; line-height: 1; }
+.bet { position: absolute; transform: translate(-50%, -50%); background: rgba(10, 18, 15, .75); border-radius: 999px; padding: 2px 10px; font-weight: 600; white-space: nowrap; }
+.empty .box { background: none; border-style: dashed; color: var(--dim); }
+#controls { min-height: 104px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+#message { min-height: 22px; text-align: center; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
+#acts button { min-width: 108px; padding: 11px 16px; font-weight: 600; }
+#amount { width: 100px; }
+#slider { width: 210px; padding: 0; accent-color: var(--gold); }
+#clock { width: 260px; height: 5px; background: var(--rail); border-radius: 3px; overflow: hidden; }
+#clock div { height: 100%; background: var(--gold); }
+aside { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+aside section { background: var(--panel); border-radius: 10px; padding: 12px; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+#log { height: 250px; overflow-y: auto; font-size: 14px; }
+#log .street { margin-top: 6px; color: var(--dim); }
+#log .win { margin-top: 6px; color: var(--gold); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { font-weight: 400; color: var(--dim); text-align: right; } th:first-child, td:first-child { text-align: left; }
+td { text-align: right; padding: 2px 0; }
+td:first-child { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+#welcome { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--panel); border-radius: 10px; padding: 12px; }
+@media (max-width: 860px) {
+  main { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  #table { aspect-ratio: 4 / 5; }
+  #felt { inset: 9% 6%; }
+  .seat { width: 112px; font-size: 13px; }
+  .card { width: 40px; height: 58px; }
+  .bet { font-size: 13px; }
+  #controls { position: sticky; bottom: 0; background: var(--room); padding: 8px 0; }
+  #acts button { min-width: 96px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>PokerLab table</h1>
+    <span id="blinds" class="dim num"></span>
+    <span class="space"></span>
+    <button id="sit" hidden></button>
+    <button id="leave" hidden>Leave</button>
+  </header>
+  <div id="error" role="alert" hidden></div>
+  <form id="welcome" hidden>
+    <label for="name">Your name</label>
+    <input id="name" maxlength="16" autocomplete="nickname">
+    <button class="main">Take a seat</button>
+    <span class="dim">Play money. Without a seat you just watch.</span>
+  </form>
+  <div>
+    <div id="table"><div id="felt"></div><div id="middle"><div id="board"></div><div id="pot" class="num"></div></div><div id="seats"></div></div>
+    <div id="controls">
+      <div id="message" aria-live="polite"></div>
+      <div id="clock" hidden><div></div></div>
+      <div id="acts" class="row"></div>
+      <div id="sizes" class="row" hidden>
+        <input id="slider" type="range" aria-label="Bet size">
+        <input id="amount" type="number" class="num" aria-label="Bet size in chips">
+        <span id="presets" class="row"></span>
+      </div>
+    </div>
+  </div>
+  <aside>
+    <section id="hosting" hidden>
+      <h2>Host</h2>
+      <div class="stack">
+        <button id="copy">Copy link for friends</button>
+        <span id="local" class="dim">This link works on this computer only. Start the table with --share to invite people.</span>
+        <select id="kind" aria-label="Bot to add"></select>
+        <button id="add">Add this bot</button>
+      </div>
+    </section>
+    <section><h2>This hand</h2><div id="log"></div></section>
+    <section><h2>Results, big blinds</h2>
+      <table><thead><tr><th>Player</th><th>Hands</th><th>Won</th><th title="With the luck of the board cards taken out">Fair</th></tr></thead><tbody id="results"></tbody></table>
+      <p class="dim">Fair takes out the luck of the board cards.</p>
+    </section>
+  </aside>
+</main>
+<script nonce="NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+const [key, given] = location.hash.slice(1).split(".");
+const store = {
+  get: k => { try { return localStorage.getItem("pokerlab-" + k + "-" + key); } catch { return memory[k]; } },
+  set: (k, v) => { memory[k] = v; try { localStorage.setItem("pokerlab-" + k + "-" + key, v); } catch { /* private window */ } },
+};
+const memory = {};
+if (given) { store.set("host", given); history.replaceState(null, "", "#" + key); }  // so the address bar shows the link for friends
+let state = null, drawnTurn = null, ends = 0, since = -1, waiting = null;
+
+async function ask(path, body = {}, signal) {
+  const r = await fetch("/api/" + path, { method: "POST", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, host: store.get("host") || undefined, token: store.get("token") || undefined, ...body }) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || "The table did not answer."), { status: r.status });
+  return data;
+}
+function complain(text) { $("error").textContent = text; $("error").hidden = !text; }
+async function tell(path, body) {
+  try { const d = await ask(path, body); complain(""); return d; } catch (e) { complain(e.message); return null; }
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+const chips = n => n.toLocaleString("en-US");
+const signed = n => (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n).toFixed(1);
+const SUIT = { c: "\u2663", d: "\u2666", h: "\u2665", s: "\u2660" }, WORD = { c: "clubs", d: "diamonds", h: "hearts", s: "spades" };
+const face = c => c[0].replace("T", "10");
+function card(c) {
+  const e = el("div", c ? "card" + ("dh".includes(c[1]) ? " red" : "") : "card back");
+  e.setAttribute("role", "img"); e.setAttribute("aria-label", c ? face(c) + " of " + WORD[c[1]] : "face-down card");
+  if (c) e.append(el("b", "", face(c)), el("i", "", SUIT[c[1]]));
+  return e;
+}
+// Places around the table, the viewer at the bottom, then clockwise. [x, y] in percent, wide and tall screens.
+const WIDE = [[50, 87], [13, 70], [13, 26], [50, 10], [87, 26], [87, 70]], TALL = [[50, 86], [16, 68], [16, 28], [50, 8], [84, 28], [84, 68]];
+const PLACES = { 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 5], 5: [0, 1, 2, 4, 5], 6: [0, 1, 2, 3, 4, 5] };
+
+function draw() {
+  const s = state, h = s.hand, me = s.me, tall = matchMedia("(max-width: 860px)").matches;
+  $("blinds").textContent = `Blinds ${chips(s.small_blind)}/${chips(s.big_blind)}` + (h ? `, hand ${h.id}` : "");
+  $("welcome").hidden = me !== null;
+  $("sit").hidden = $("leave").hidden = me === null;
+  if (me !== null) $("sit").textContent = s.seats[me].sitting_out ? "Deal me in" : "Sit out";
+  $("hosting").hidden = !s.host;
+  if (s.host && !$("kind").options.length) for (const [k, label] of Object.entries(s.bots)) $("kind").append(new Option(label, k));
+  $("local").hidden = !s.host || !s.invite.startsWith("http://127.");
+  $("add").disabled = !s.seats.includes(null);
+
+  $("board").replaceChildren(...(h ? h.board.map(card) : []));
+  $("pot").textContent = h ? "Pot " + chips(h.pot) : "";
+  const all = [];
+  for (let k = 0; k < s.size; k++) {
+    const p = s.seats[k], place = PLACES[s.size][(k - (me ?? 0) + s.size) % s.size], [x, y] = (tall ? TALL : WIDE)[place];
+    const seat = el("div", "seat"); seat.style.left = x + "%"; seat.style.top = y + "%";
+    const box = el("div", "box"), row = el("div", "cards");
+    seat.append(row, box); all.push(seat);
+    if (!p) { seat.classList.add("empty"); box.append(el("div", "", "Empty seat")); continue; }
+    if (p.cards) row.append(...p.cards.map(card)); else if (p.in_hand) row.append(card(), card());
+    const acting = h && h.phase === "play" && h.to_act === k;
+    seat.classList.toggle("me", k === me); seat.classList.toggle("turn", !!acting);
+    seat.classList.toggle("out", !p.in_hand); seat.classList.toggle("won", p.won > 0);
+    box.append(el("div", "name", p.name + (k === me ? " (you)" : "")), el("div", "num", chips(p.stack)));
+    box.append(el("div", "last", p.won ? "wins " + chips(p.won) : p.leaving ? "leaving" : p.sitting_out ? "sitting out" : p.away ? "away"
+      : p.all_in ? "all-in" : acting ? "thinking\u2026" : p.last || (p.dealt ? p.position : "next hand")));
+    if (h && h.button === k && p.dealt) box.append(el("span", "dealer", "D"));
+    if (s.host && k !== me) { const b = el("button", "kick", "\u00d7"); b.title = "Remove " + p.name; b.setAttribute("aria-label", b.title); b.onclick = () => tell("remove", { seat: k }); box.append(b); }
+    if (p.bet) { const b = el("div", "bet num", chips(p.bet)); b.style.left = x + (50 - x) * (tall ? .64 : .42) + "%"; b.style.top = y + (47 - y) * (place === 0 || place === 3 ? .52 : .3) + "%"; all.push(b); }
+  }
+  $("seats").replaceChildren(...all);
+  $("log").replaceChildren(...(h ? h.log : []).map(([kind, who, what]) => kind === "street"
+    ? el("div", "street", who + " " + what.map(c => face(c) + SUIT[c[1]]).join(" ")) : el("div", kind, who + " " + what)));
+  $("log").scrollTop = $("log").scrollHeight;
+  $("results").replaceChildren(...s.seats.filter(p => p && p.hands).map(p => {
+    const tr = el("tr"); tr.append(el("td", "", p.name), el("td", "num", p.hands), el("td", "num", signed(p.won_bb)), el("td", "num", signed(p.fair_bb))); return tr;
+  }));
+  controls();
+}
+
+function controls() {
+  const s = state, t = s.turn, h = s.hand;
+  ends = s.seconds === null ? 0 : performance.now() + 1000 * s.seconds;
+  $("clock").hidden = !t;
+  document.title = t ? "Your turn" : "PokerLab table";
+  const people = s.seats.filter(p => p && !p.sitting_out).length;
+  $("message").textContent = t ? (t.to_call ? `Your turn: ${chips(t.to_call)} to call` : "Your turn")
+    : h ? (h.phase === "over" ? h.log.filter(l => l[0] === "win").map(l => l[1] + " " + l[2]).join(", ") : s.me !== null && s.seats[s.me].sitting_out ? "You are sitting out" : "")
+    : s.me === null ? "Take a seat to start" : s.seats[s.me].sitting_out ? "You are sitting out" : people < 2 ? "Waiting for a second player" : "Starting\u2026";
+  if (!t) { drawnTurn = null; $("acts").replaceChildren(); $("sizes").hidden = true; return; }
+  if (drawnTurn === t.number) return;  // keep the size somebody is choosing
+  drawnTurn = t.number;
+  const send = (kind, amount) => async () => {
+    for (const b of $("acts").children) b.disabled = true;
+    const value = amount ? amount() : undefined;
+    if (await tell("act", { number: t.number, kind, amount: value }) === null) for (const b of $("acts").children) b.disabled = false;
+  };
+  const make = (label, cls, go) => { const b = el("button", cls, label); b.onclick = go; return b; };
+  const acts = [];
+  if (t.legal.includes("fold")) acts.push(make("Fold", "", send("fold")));
+  acts.push(t.legal.includes("check") ? make("Check", "", send("check")) : make("Call " + chips(t.to_call), "", send("call")));
+  const kind = t.legal.includes("raise") ? "raise" : t.legal.includes("bet") ? "bet" : null;
+  $("sizes").hidden = !kind;
+  if (kind) {
+    const go = make("", "main", send(kind, () => Math.round(Number($("amount").value)))), word = kind === "raise" ? "Raise to " : "Bet ";
+    const set = v => {
+      v = Math.min(t.max, Math.max(t.min, Math.round(v))); $("slider").value = v; $("amount").value = v;
+      go.textContent = v === t.max ? "All-in " + chips(v) : word + chips(v);
+    };
+    acts.push(go);
+    $("slider").min = $("amount").min = t.min; $("slider").max = $("amount").max = t.max; $("slider").step = 1;
+    $("slider").oninput = () => set(Number($("slider").value)); $("amount").onchange = () => set(Number($("amount").value));
+    const step = s.small_blind / 2, pot = f => Math.round((t.current_bet + f * (t.pot + t.to_call)) / step) * step;  // round sizes
+    $("presets").replaceChildren(...[["Min", t.min], ["\u00bd pot", pot(.5)], ["\u00be pot", pot(.75)], ["Pot", pot(1)], ["All-in", t.max]]
+      .filter(([n, v]) => n === "Min" || n === "All-in" || v > t.min && v < t.max).map(([n, v]) => make(n, "", () => set(v))));
+    set(pot(kind === "raise" ? .75 : .5));
+  }
+  $("acts").replaceChildren(...acts);
+}
+setInterval(() => { if (state && state.turn) $("clock").firstElementChild.style.width = Math.max(0, (ends - performance.now()) / 10 / state.think) + "%"; }, 200);
+
+$("welcome").onsubmit = async e => {
+  e.preventDefault();
+  const d = await tell("join", { name: $("name").value });
+  if (d) { store.set("token", d.token); since = -1; if (waiting) waiting.abort(); }  // the open request does not know our seat yet
+};
+$("sit").onclick = () => tell("sit", { out: !state.seats[state.me].sitting_out });
+$("leave").onclick = () => tell("leave");
+$("add").onclick = () => tell("add", { kind: $("kind").value });
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(state.invite); $("copy").textContent = "Copied"; setTimeout(() => $("copy").textContent = "Copy link for friends", 1500); }
+  catch { prompt("Link for friends", state.invite); }
+};
+
+(async function follow() {
+  if (!key) { complain("This address has no table in it. Ask the host for the full link."); return; }
+  for (let lost = false; ;) {
+    try {
+      waiting = new AbortController();
+      const next = await ask("state", { since }, waiting.signal);
+      if (waiting.signal.aborted) continue;
+      if (lost) complain("");
+      lost = false; state = next; since = next.version; draw();
+    } catch (e) {
+      if (e.name === "AbortError") continue;
+      if (e.status === 403) { complain(e.message); return; }
+      complain("Lost the table. Trying again\u2026"); lost = true; since = -1;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+})();
+</script>
+</body>
+</html>

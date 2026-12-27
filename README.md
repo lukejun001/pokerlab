@@ -78,6 +78,34 @@ python3 -m venv .venv
 
 `python -m pokerlab suite` runs A–F and prints one comparison table.
 
+## Play against it
+
+```bash
+.venv/bin/python -m pokerlab table
+```
+
+opens a table in your browser with the complete bot (`exploit`) in one seat and
+room for five more people or bots. It is a cash game for play money: blinds
+50/100, and everyone starts each hand with at least 100 big blinds. The page adds
+and removes bots, among them simple ones and one that does not adjust to you.
+Against one player the bot usually decides within a second or two; in pots with
+three or four players it can take 5 to 20 seconds.
+
+To invite people, install
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+and add `--share`. It opens a free Cloudflare quick tunnel, waits about 15 seconds
+until the new address works, and prints a link for friends, who need nothing but a
+browser. The link works until you close the table.
+Anyone who has it can watch or take an empty seat, so send it only to people you
+want there. Your own link can also remove players; keep it to yourself.
+
+A browser gets only its own player's cards, until a showdown shows others. The bot
+runs in the same program and sees only what a player in its seat would. Every
+finished hand is saved to `results/table_<time>.jsonl` on the host's computer with
+all hole cards, folded ones too: tell your friends. The results next to the table
+come with the luck of the board cards taken out ("Fair"), but a few hundred hands
+still say little.
+
 ## Layout
 
 ```
@@ -122,6 +150,10 @@ pokerlab/
     blueprint.py     six-handed self-play over whole hands (data/blueprint_*.npz)
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
+  table/
+    game.py          a table for people and bots: seats, turns, what each browser may see
+    server.py        serves it on this computer, or to friends through a tunnel
+    page.html        the page
   simulation/
     configurations.py  config loading, presets, overrides
     controller.py      runs one chunk: seating, button, stacks, rebuys, public stats
@@ -634,7 +666,7 @@ approach here is what such bots do at the table, with a small learned model in
 place of a blueprint at the end of the flop. Six-handed play has no
 equilibrium guarantee at all. The blueprint here is a small version of
 Pluribus's (which used far more compute), and it solves live only in pots with
-two players on the flop. `GTOStrategy` leaves tables with more than two
+up to four players on the flop. `GTOStrategy` leaves tables with more than two
 players to `EquityStrategy` unless the options above are on.
 
 ## Extending

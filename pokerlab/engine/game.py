@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import random
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -146,11 +146,14 @@ def play_hand(
     player_stats: Mapping[int, PlayerPublicStats] = _EMPTY_STATS,
     max_actions: int = 500,
     strict: bool = False,
+    on_deal: Callable[[dict[int, tuple[int, int]]], None] | None = None,
 ) -> HandResult:
     """Play one hand to completion and return its summary.
 
     ``agents`` maps seat -> agent (anything with ``act(observation)``).
     ``stacks`` maps seat -> chips for every seat in ``seats``.
+    ``on_deal`` is told everyone's hole cards once they are dealt, for a table
+    that shows people their own; agents never see it.
     """
     order = seat_order(seats, button_seat)
     n = len(order)
@@ -185,6 +188,8 @@ def play_hand(
         state.deal_hole((PK_CARDS[cards[0]], PK_CARDS[cards[1]]))
     next_card = 2 * n
     board: list[int] = []
+    if on_deal:
+        on_deal(dict(hole_cards))
 
     history: list[ActionRecord] = []
     folded: set[int] = set()

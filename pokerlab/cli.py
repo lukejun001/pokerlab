@@ -311,6 +311,45 @@ def cmd_attack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_table(args: argparse.Namespace) -> int:
+    import webbrowser
+
+    from pokerlab.table.game import BOTS, Table
+    from pokerlab.table.server import serve, share
+
+    kinds = [k.strip() for k in args.bots.split(",") if k.strip() and k.strip() != "none"]
+    if unknown := [k for k in kinds if k not in BOTS]:
+        raise SystemExit(f"--bots {unknown[0]}: choose from {', '.join(BOTS)} or none")
+    if len(kinds) >= args.seats:
+        raise SystemExit(f"{len(kinds)} bots leave no seat for you at a table of {args.seats}")
+    table = Table(args.seats, args.stack_bb, args.think, out=args.out or f"results/table_{time.strftime('%Y%m%d_%H%M%S')}.jsonl")
+    for kind in kinds:
+        table.add_bot(kind)
+    server, tunnel = serve(table, args.port), None
+    mine = f"{table.invite}.{table.host}"
+    try:
+        if args.share:
+            print("Opening an address for friends...", flush=True)
+            try:
+                tunnel = share(table, server.server_port)
+            except RuntimeError as exc:
+                raise SystemExit(str(exc)) from None
+            print(f"\n  For friends:  {table.invite}")
+        print(f"  For you:      {mine}\n\nKeep your own link to yourself: it can add and remove players. "
+              "Press Ctrl+C to close the table.", flush=True)
+        if args.open:
+            webbrowser.open(mine)
+        table.run()
+    except KeyboardInterrupt:
+        print("Table closed.")
+    finally:
+        table.close()
+        server.shutdown()
+        if tunnel:
+            tunnel.terminate()
+    return 0
+
+
 def cmd_slumbot(args: argparse.Namespace) -> int:
     import json
 
@@ -425,6 +464,20 @@ def main(argv: list[str] | None = None) -> int:
     slum.add_argument("--pause", type=float, default=0.0, help="seconds to wait between requests")
     slum.add_argument("--out", help="write per-hand results to this JSON file")
     slum.set_defaults(func=cmd_slumbot)
+
+    tab = sub.add_parser("table", help="play against the bots in your browser, with friends if you like (play money)")
+    tab.add_argument("--bots", default="exploit", metavar="KINDS",
+                     help="comma-separated bots to seat at the start: exploit (the complete bot), steady (it, ignoring habits), "
+                          "tag, lag, station (simple ones), or none; the page can add and remove them (default: exploit)")
+    tab.add_argument("--seats", type=int, default=6, choices=range(2, 7))
+    tab.add_argument("--stack-bb", type=int, default=100, help="big blinds everyone has at least at the start of a hand")
+    tab.add_argument("--think", type=float, default=60, help="seconds a person has for a decision")
+    tab.add_argument("--port", type=int, default=8765)
+    tab.add_argument("--share", action="store_true",
+                     help="also open a public address for friends, through a free Cloudflare quick tunnel (needs cloudflared)")
+    tab.add_argument("--open", action=argparse.BooleanOptionalAction, default=True, help="open the browser (default on)")
+    tab.add_argument("--out", help="JSON-lines file for finished hands, everyone's cards included (default results/table_<time>.jsonl)")
+    tab.set_defaults(func=cmd_table)
 
     presets = sub.add_parser("presets", help="list ready-made experiment configs")
     presets.set_defaults(func=cmd_presets)
