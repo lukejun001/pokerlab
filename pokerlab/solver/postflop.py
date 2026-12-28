@@ -160,6 +160,9 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves. ``deep`` (flop only)
     plays the hand out instead (``solver.deepflop``) on ``(turn cards, rivers for each)``.
 
+    ``locks`` (node -> weight and strategy) fix part of a player's play; a function of
+    the solver and its combos is asked for them half-way through.
+
     ``keep`` names a player and a combo that stays however unlikely it is: the hand that is really held.
     ``others``: the hands left out play like the average of their range (``SpotSolution.others``).
     """
@@ -195,8 +198,12 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         solver = LeafModelSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks, leaf_model)
     else:
         solver = StreetSolver(tree, reach, payoffs)
+    if callable(locks):  # they depend on the solution without them
+        solver.iterate(iterations // 2)
+        iterations -= iterations // 2
+        locks = locks(solver, combos)
     if locks:
-        solver.locks.update(locks(solver, combos) if callable(locks) else locks)
+        solver.locks.update(locks)
     solver.iterate(iterations)
     return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]),
                         others)

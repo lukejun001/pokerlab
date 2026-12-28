@@ -117,6 +117,73 @@ def test_tilt_matches_target_frequencies():
     assert np.allclose([totals[0], totals[1], totals[2] + totals[3]], [0.6, 0.3, 0.1], atol=0.01)
 
 
+def reading(folds, raises, bets, n=400, players=2):
+    """Our river play against somebody seen to fold, raise and bet this often: (solution, solution without reading)."""
+    from pokerlab.engine.cards import parse_cards
+    from pokerlab.history.profiles import PlayerProfile
+    from pokerlab.solver.ranges import card_mask
+    from pokerlab.strategies.exploit import ExploitStrategy
+
+    board = tuple(parse_cards("Kd8h4c2s9s"))
+    profile = PlayerProfile("v")
+    profile.facing_bet["river"] = profile.checked_to["river"] = n
+    profile.folds["river"], profile.raises["river"], profile.bets["river"] = (round(n * x) for x in (folds, raises, bets))
+    strategy = ExploitStrategy(0, blueprint=False)
+    strategy.villain, strategy.me, strategy.post_player, strategy.big_blind = 1, 0, {0: 0, 1: 1}, 100.0
+    strategy.start_stack = dict.fromkeys(range(players), 10_000.0)
+    strategy._villain_profile = lambda: profile
+    strategy.ranges = [card_mask(board).astype(float) * (np.random.default_rng(s).random(1326) < 0.4) for s in (1, 2)]
+    state = {"pot": 1000.0, "bets": (0.0, 0.0), "behind": (3000.0, 3000.0), "acted": (False, False), "raises": 0, "last_raise": 0.0}
+    read = strategy._solve(board, state, 0)
+    return read, strategy._solve(board, state, 0, locks={})
+
+
+def frequency(spot, node, kinds):
+    """How often a decision ends in one of these kinds of action, over the whole range."""
+    n = spot.tree.nodes[node]
+    reach = spot.solver.average_reach(n.player)[node]
+    sigma = spot.solver.average_strategy(node)
+    return float(sum(sigma[k] @ reach for k, a in enumerate(n.actions) if a.startswith(kinds)) / reach.sum())
+
+
+def test_a_balanced_player_is_not_exploited():
+    from pokerlab.strategies.exploit import NORMAL
+
+    normal = NORMAL["short"]["river"]
+    read, plain = reading(normal["fold"], normal["raise"], normal["bet"])
+    assert not read.solver.locks
+    assert np.allclose(read.solver.average_strategy(0), plain.solver.average_strategy(0))
+    few, _ = reading(0.0, 0.0, 0.0, n=1)  # one hand says little
+    assert all(weight < 0.1 for weight, _ in few.solver.locks.values())
+
+
+def test_players_who_never_fold_are_not_bluffed():
+    station, plain = reading(0.15, 0.02, 0.1)
+    facing = next(i for i, n in enumerate(plain.tree.nodes) if n.kind == "decision" and n.player == 1 and "fold" in n.actions)
+    assert frequency(station, facing, "fold") < frequency(plain, facing, "fold") - 0.1
+    share = station.solver.payoffs.equity(0, station.solver.ranges[1]) / station.solver.payoffs.mass(0, station.solver.ranges[1])
+
+    def bluffs(spot):
+        sigma = spot.solver.average_strategy(0)
+        return float((1 - sigma[spot.tree.nodes[0].actions.index("check")])[share < 0.2].mean())
+
+    assert bluffs(plain) > 0.05 and bluffs(station) < 0.5 * bluffs(plain)
+
+
+def test_ranges_lean_only_toward_unusually_loose_or_tight_players():
+    from types import SimpleNamespace
+
+    from pokerlab.engine.observations import PlayerPublicStats
+    from pokerlab.strategies.exploit import ExploitStrategy
+
+    def lean(played, hands=300):
+        stats = {1: PlayerPublicStats(hands=hands, vpip_hands=round(played * hands))}
+        return ExploitStrategy(0).range_lean(SimpleNamespace(player_stats=stats, num_players=6), 1)
+
+    assert lean(0.26) < 0.001 and lean(0.29) < 0.05
+    assert lean(0.55) == pytest.approx(0.5) and lean(0.08) == pytest.approx(0.5) and lean(0.55, hands=3) < 0.05
+
+
 def test_preflop_exploitation_opens_wider_against_a_folding_big_blind():
     from pokerlab.history.profiles import PlayerProfile
     from pokerlab.solver.preflop import CLASSES, class_combos, solve_preflop

@@ -288,6 +288,15 @@ class StreetSolver:
         avg = np.where(total > 0, sums / np.where(total > 0, total, 1.0), uniform)
         return self._locked(node, avg)
 
+    def average_reach(self, p: int) -> list[np.ndarray]:
+        """How likely player ``p`` is to hold each hand and take its own actions on the way to every node."""
+        out = [self.ranges[p]] * len(self.tree.nodes)
+        for i, node in enumerate(self.tree.nodes):  # parents come before children
+            sigma = self.average_strategy(i) if node.kind == DECISION and node.player == p else None
+            for a, child in enumerate(node.children):
+                out[child] = out[i] if sigma is None else out[i] * sigma[a]
+        return out
+
     # --- payoffs ---------------------------------------------------------------
 
     def _terminal(self, node: Node, p: int, reach_o: np.ndarray) -> np.ndarray:

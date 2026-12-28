@@ -417,7 +417,7 @@ is the yardstick throughout.
 | Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 45, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | Pots with three or four players (`solver/multiway.py`, **default** in `exploit`; `multiway=0` turns it off, 2 starts on the turn, 3 on the river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. It beats the stored blueprint in these pots; see the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks from the opponent's observed preflop and postflop frequencies, weighted by `n / (n + 40)` and capped at 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks where the opponent's observed preflop and postflop frequencies differ from balanced ones, counted from 40 balanced decisions on and capped at a weight of 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data, or against a balanced player, it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -548,7 +548,29 @@ after its action, so it cannot find multi-street exploits (for example
 against the equity estimate at the end of the flop and turn), and in this
 version it plays the strategy's own preflop.
 
-**How far to trust the opponent model.** The current versions, with LBR's
+**Reading opponents without giving anything away.** The bot counts how often each
+opponent folds to a bet, raises it, and bets when nobody has. It used to assume that these are
+always the weakest and the strongest hands. Measured in the near-exact flop game above
+(three flops, both seats, a long history; % of the pot compared with not reading at all),
+that was expensive against good players:
+
+| the opponent is | old: gains | new: gains | old: a perfect opponent could take | new |
+|---|---|---|---|---|
+| balanced | **-11** | 0 | 31 | 1.5 (as without reading) |
+| a calling station | +15 to +103 | +13 to +91 | 25 | 19 |
+| somebody who folds a lot | -2 to +31 | +4 to +6 | 25 | 7 |
+| aggressive | -12 to +69 | -3 to +43 | 27 | 11 |
+
+The first number of a range is for a player with these frequencies who still picks sensible
+hands, the second for one who does go strictly by hand strength. Now only the distance from
+balanced frequencies counts (Pluribus, the professionals it played and the stored
+strategy agree on those within a few points). The solved strategy of the opponent is moved by that distance,
+and the simple picture is mixed in only as far as the player is unusual
+(`strategies/exploit.py`). After 60 decisions of each kind it already gains 12 to 55 from a
+calling station. The same goes for ranges before the flop: only an unusually loose or tight
+player moves them.
+
+**How far to trust the opponent model.** Measured before that change, with LBR's
 shadow copy fixed (1,600 hands each, luck-adjusted, bb/100). "Seeded" starts
 `exploit` with a long history of a calling station, so against LBR-deep its
 model is badly wrong:

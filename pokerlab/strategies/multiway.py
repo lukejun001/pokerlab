@@ -97,11 +97,10 @@ class MultiwayPlay:
         if solved is None or solved.max() <= 0:
             return guess
         solved = np.maximum(expand_classes(dict(zip(CLASSES, solved / solved.max()))), 0.005)
-        stats = obs.player_stats.get(seat)
-        lean = getattr(table.search, "max_lock", 0.0)  # as ExploitStrategy does in heads-up pots
-        if seat == obs.seat or not lean or stats is None or not stats.hands:
+        lean = getattr(table.search, "range_lean", None)  # as ExploitStrategy does in heads-up pots
+        weight = lean(obs, seat) if lean and seat != obs.seat else 0.0
+        if not weight:
             return solved
-        weight = min(lean, stats.hands / (stats.hands + table.search.prior))
         mixed = (1 - weight) * solved / solved.sum() + weight * guess / guess.sum()
         return mixed / mixed.max()
 
