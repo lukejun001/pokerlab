@@ -331,3 +331,67 @@ def test_blueprint_is_chosen_by_the_effective_stack(stacks, solved):
               game=game, rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random("depth"), hand_id=1, strict=True)
     near, depth = seen[0]  # under the gun, first to act
     assert (depth if near else None) == solved
+
+
+def answer(strategy: str, action: str, hand: str, hand_id: int = 1) -> dict[str, float]:
+    """How a strategy answers a preflop line at 200 big blinds: the odds of its actions."""
+    from pokerlab.connectors.slumbot import observation, parse_action
+    from pokerlab.engine.cards import card_id
+
+    state = parse_action(action)
+    agent = create_agent("Experimental", "Hero", hand_id, {"strategy": strategy, "strategy_params": {"preflop_iterations": 400}})
+    odds = agent.act(observation(state, state.to_act, (card_id(hand[:2]), card_id(hand[2:])), (), hand_id)).odds
+    assert agent.strategy.stats["fallback_hands"] == 0, agent.strategy.last_error
+    out: dict[str, float] = {}
+    for a, p in odds() if callable(odds) else odds:
+        out[a.type.value] = out.get(a.type.value, 0.0) + p
+    return out
+
+
+@pytest.mark.parametrize("strategy", ["gto", "exploit"])
+def test_raises_are_answered_at_their_own_size(strategy):
+    for size in (200, 250, 260, 300, 350, 450):  # none of them is ever taken for an all-in
+        for hand_id in range(12):
+            assert answer(strategy, f"b{size}", "KhQh", hand_id).get("fold", 0) < 0.05, size
+    folds = [answer(strategy, f"b{size}", "Jc6d").get("fold", 0) for size in (200, 600)]
+    assert folds[0] < 0.2 and folds[1] > 0.9  # a cheap raise is called much wider
+    assert answer(strategy, "b20000", "Jc6d")["fold"] > 0.99  # and a real all-in is one
+
+
+def test_hands_with_odd_raise_sizes_stay_on_the_tree():
+    from pokerlab.engine.actions import Action, ActionType
+
+    class Raiser:
+        """Raises to odd sizes before the flop, then checks and calls."""
+
+        def __init__(self, seed):
+            self.rng = random.Random(seed)
+
+        def new_hand(self, hand_id):
+            pass
+
+        def observe_hand(self, record):
+            pass
+
+        def act(self, obs):
+            if obs.street == 0 and obs.can(ActionType.RAISE) and self.rng.random() < 0.7:
+                to = int(obs.current_bet * self.rng.uniform(2, 5))
+                return Action(ActionType.RAISE, max(obs.min_raise_to, min(obs.max_raise_to, to)))
+            return Action.check() if obs.can(ActionType.CHECK) else Action.call()
+
+    config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "Nit"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    for name in ("gto", "exploit"):
+        hero = create_agent("Experimental", "Hero", 5, {"strategy": name, "strategy_params": {
+            "deep_flop": None, "preflop_iterations": 200, "postflop_iterations": 10, "flop_samples": 6,
+            "turn_lookahead": False, "river_iterations": 20}})
+        for hand in range(16):
+            result = play_hand(agents={0: hero, 1: Raiser(hand)}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000},
+                               game=game, rake_function=rake, deck_rng=random.Random(f"odd-{hand}"), hand_id=hand, strict=True)
+            hero.observe_hand(result.public_record())
+        stats = hero.strategy.stats
+        assert stats["fallback_hands"] == 0, hero.strategy.last_error
+        assert stats["preflop_sizes"] > 5
+        if name == "exploit":
+            assert stats["preflop_exploit_solves"] > 0

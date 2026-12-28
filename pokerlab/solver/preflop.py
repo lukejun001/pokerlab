@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from multiprocessing import Pool
 from pathlib import Path
@@ -177,19 +177,22 @@ def _realization_data() -> dict:
     return json.loads(REALIZATION_PATH.read_text(encoding="utf-8")).get("stacks", {})
 
 
-def measured_realization(stack_bb: float) -> dict[str, object] | None:
+def measured_realization(stack_bb: float, alike: float | None = None) -> dict[str, object] | None:
     """Realization factors per line for this stack depth (``solver.realization``), if any.
 
     Between two measured depths the per-class factors are interpolated in log stack; a line
     only one of them has is taken from that one. Outside the measured range (beyond 10% of the
-    ends) there is no measurement and the constant model applies."""
+    ends) there is no measurement and the constant model applies. ``alike``: take the factors of this
+    depth instead, or of the nearest measured one (where raises are not of the measured size)."""
     data = _realization_data()
     exact = data.get(str(round(stack_bb)))
-    if exact:
+    if exact and alike is None:
         return dict(exact.get("classes") or exact["lines"])
     depths = sorted(int(k) for k, v in data.items() if v.get("classes"))
     if not depths or not 0.9 * depths[0] <= stack_bb <= 1.1 * depths[-1]:
         return None
+    if alike is not None:
+        return measured_realization(min(depths[-1], max(depths[0], alike)))
     low = max((d for d in depths if d <= stack_bb), default=depths[0])
     high = min((d for d in depths if d >= stack_bb), default=depths[-1])
     a, b = data[str(low)]["classes"], data[str(high)]["classes"]
@@ -206,6 +209,7 @@ class PreflopSolution:
     solver: StreetSolver
     big_blind: float
     stack: float
+    sizing: Sizing = PREFLOP_SIZING
 
     @property
     def tree(self) -> StreetTree:
@@ -244,9 +248,10 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
     ones = np.ones(len(CLASSES))
     if lines:
+        lines = {_shape(line): model for line, model in lines.items()}
         per_node = {}
         for node, path in leaf_paths(tree):
-            model = lines.get(leaf_signature(tree, path))
+            model = lines.get(_shape(leaf_signature(tree, path)))
             if isinstance(model, dict):  # per-class factors
                 per_node[node] = (model["sb"], model["bb"])
             elif model is not None:
@@ -257,7 +262,52 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     solver = StreetSolver(tree, (ones, ones), pay)
     solver.locks.update(locks or {})
     solver.iterate(iterations)
-    return PreflopSolution(solver, big_blind, stack)
+    return PreflopSolution(solver, big_blind, stack, sizing)
+
+
+def _shape(line: str) -> str:
+    """A line without its sizes, ``raise:250,call`` -> ``raise,call``: the factors serve other sizes too."""
+    return ",".join(action.split(":")[0] for action in line.split(","))
+
+
+def with_size(solution: PreflopSolution, path: list[tuple[int, int]], node_id: int, amount: float,
+              similar: float = 1.08) -> Sizing | None:
+    """The solution's sizes, but with a raise to ``amount`` (tree chips) at ``node_id``, which ``path`` leads to.
+
+    None if the solved raise is about as big, or if there is none. Sizes are rounded, so that they come again."""
+    tree, sizing = solution.tree, solution.sizing
+    node = tree.nodes[node_id]
+    solved = [t for a, t in zip(node.actions, node.amounts) if a.startswith("raise")]
+    if len(solved) != 1 or max(amount, solved[0]) < similar * min(amount, solved[0]):
+        return None
+    raises = sum(tree.nodes[n].actions[a].startswith("raise") for n, a in path)
+    multiple = amount / max(node.bets)
+    step = 0.25 if multiple < 4 else 0.5 if multiple < 8 else 1.0
+    multiple = round(multiple / step) * step
+    if not raises and node.bets[0] == node.bets[1]:  # over a limp
+        return replace(sizing, limp_raises=(multiple,))
+    sizes = list(sizing.preflop_raises)
+    sizes[min(raises, len(sizes) - 1)] = (multiple,)
+    return replace(sizing, preflop_raises=tuple(sizes))
+
+
+def resolve_size(solution: PreflopSolution, path: list[tuple[int, int]], sizing: Sizing, iterations: int,
+                 oop_realization: float = DEFAULT_REALIZATION, measured: bool = True,
+                 locks: dict[int, tuple[float, np.ndarray]] | None = None) -> PreflopSolution:
+    """The game with ``sizing`` (see ``with_size``), where everything on ``path`` was played as in ``solution``."""
+    big_blind, tree = solution.big_blind, solution.tree
+    kept = {n: (1.0, solution.solver.average_strategy(n)) for n, _ in path}
+    lines = None
+    if measured:  # a bigger pot plays like a shallower stack
+        depth, raises = solution.stack / big_blind, sum(tree.nodes[n].actions[a].startswith("raise") for n, a in path)
+
+        def level(s: Sizing) -> float:  # big blinds after this raise
+            first = s.limp_raises[0] if path and tree.nodes[0].actions[path[0][1]] == "call" else s.preflop_raises[0][0]
+            return first * float(np.prod([m[0] for m in s.preflop_raises[1:1 + raises]]))
+
+        lines = measured_realization(depth, depth * level(PREFLOP_SIZING) / level(sizing))
+    return solve_preflop(solution.stack / big_blind, sizing, iterations, big_blind, oop_realization, lines,
+                         {**(locks or {}), **kept})
 
 
 def main() -> None:

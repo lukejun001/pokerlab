@@ -38,7 +38,7 @@ from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
-                                     solve_preflop)
+                                     resolve_size, solve_preflop, with_size)
 from pokerlab.solver.ranges import COMBOS, card_mask, combo_index, expand_classes
 from pokerlab.solver.ring import RingLine, follow, ring_solution
 from pokerlab.solver.street import DECISION, Sizing, StreetTree
@@ -49,6 +49,7 @@ BETS = ("bet", "raise")
 UNLIKELY = 0.03  # solves over several streets leave out the least likely hands, up to this share of a range
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
+_SIZE_CACHE: dict[tuple, PreflopSolution] = {}  # the same for raises of other sizes
 
 
 def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False) -> PreflopSolution:
@@ -459,15 +460,44 @@ class GTOStrategy(Strategy):
             self.processed += 1
 
     def _process_preflop(self, a: ActionRecord) -> None:
+        if a.seat != self.me and a.type is ActionType.RAISE and not a.all_in:
+            self._take_size(a.amount / self.scale)
         node = self.preflop.tree.nodes[self.pf_node]
         if a.seat == self.me and self.pending and self.pending[0] == "pre" and self.pending[1] == self.pf_node:
             idx = self.pending[2]
         else:
-            idx = self._map_action(self.preflop.tree, self.pf_node, a, a.amount / self.scale
-                                   if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
+            amount = a.amount / self.scale if a.type in (ActionType.BET, ActionType.RAISE) else 0.0
+            near = [i for i, (label, t) in enumerate(zip(node.actions, node.amounts))
+                    if label.startswith("raise") and t / 1.15 < amount < t * 1.15 and not a.all_in]
+            # A size like the solved one is that one: between it and all-in, a few in a hundred would count as all-in.
+            idx = near[0] if near else self._map_action(self.preflop.tree, self.pf_node, a, amount)
         self.pf_path.append((self.pf_node, idx))
         self.pf_node = node.children[idx]
         self.pending = None
+
+    def _take_size(self, amount: float) -> None:
+        """The opponent raises to ``amount`` (tree chips): if we solved another size, solve again with this one."""
+        sizing = with_size(self.preflop, self.pf_path, self.pf_node, amount)
+        if sizing is None:
+            return
+        solution = self._resolve_size(sizing)
+        node, path = 0, []
+        for _, a in self.pf_path:  # the same actions, in the new tree
+            path.append((node, a))
+            node = solution.tree.nodes[node].children[a]
+        if any(label.startswith("raise") for label in solution.tree.nodes[node].actions):
+            self.preflop, self.pf_path, self.pf_node = solution, path, node
+            self.stats["preflop_sizes"] += 1
+
+    def _resolve_size(self, sizing: Sizing) -> PreflopSolution:
+        key = (round(self.preflop.stack / TREE_BB), self.preflop_iterations, self.realization, self.measured_preflop,
+               sizing, tuple(a for _, a in self.pf_path))
+        if key not in _SIZE_CACHE:
+            while len(_SIZE_CACHE) >= 64:
+                _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)))
+            _SIZE_CACHE[key] = resolve_size(self.preflop, self.pf_path, sizing, self.preflop_iterations, self.realization,
+                                            self.measured_preflop)
+        return _SIZE_CACHE[key]
 
     def _enter_street(self, street: Street, board: tuple[int, ...]) -> None:
         if self.ranges is None:

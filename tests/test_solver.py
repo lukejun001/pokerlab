@@ -478,3 +478,20 @@ def test_solve_spot_can_play_flops_out():
     rare = np.setdiff1d(np.flatnonzero(card_mask(board)), spot.combos[0])
     assert np.allclose(full[:, rare].sum(axis=0), 1)  # ... but stay in the range
     assert np.allclose(full.sum(axis=0), 1)
+
+
+def test_a_raise_of_another_size_is_solved_with_what_came_before_kept():
+    from pokerlab.solver.preflop import resolve_size, with_size
+
+    base = solve_preflop(100, iterations=150)
+    root = base.tree.nodes[0]
+    raised = next(i for i, a in enumerate(root.actions) if a.startswith("raise"))
+    facing = root.children[raised]
+    assert with_size(base, [(0, raised)], facing, 760) is None  # as good as the solved 750
+    sizing = with_size(base, [(0, raised)], facing, 1220)
+    assert sizing.preflop_raises == ((2.5,), (5.0,), (2.3,))
+    solution = resolve_size(base, [(0, raised)], sizing, 150)
+    assert "raise:1250" in solution.tree.nodes[facing].actions
+    np.testing.assert_allclose(solution.solver.average_strategy(0), base.solver.average_strategy(0))
+    limp = root.actions.index("call")
+    assert with_size(base, [(0, limp)], root.children[limp], 300).limp_raises == (3.0,)
