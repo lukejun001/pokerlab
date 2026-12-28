@@ -113,6 +113,7 @@ class SpotSolution:
     combos: tuple[np.ndarray, np.ndarray]  # combo index of each solver hand, per player
     board: tuple[int, ...] = ()
     stacks: tuple[float, float] = (0.0, 0.0)  # most each player can put in on this street
+    others: bool = False  # hands too unlikely to be solved play like the average of the range, instead of never
 
     @property
     def tree(self) -> StreetTree:
@@ -134,7 +135,11 @@ class SpotSolution:
         """Strategy at ``node`` as (actions, 1326); hands outside the range get zeros."""
         n = self.tree.nodes[node]
         out = np.zeros((len(n.actions), len(COMBOS)))
-        out[:, self.combos[n.player]] = self.solver.average_strategy(node)
+        sigma = self.solver.average_strategy(node)
+        if self.others:
+            weights = self.solver.ranges[n.player]
+            out[:] = ((sigma * weights).sum(axis=1) / max(weights.sum(), 1e-12))[:, None]
+        out[:, self.combos[n.player]] = sigma
         return out
 
 
@@ -143,7 +148,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                big_blind: float, acted: tuple[bool, bool] = (False, False), raises: int = 0,
                last_raise: float | None = None, iterations: int = 150, samples: int = 60,
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
-               river_cards: int | None = None, leaf_model=None) -> SpotSolution:
+               river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``ranges`` are 1326-vectors of reach weights; combos touching the board or
@@ -151,7 +156,8 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     ``lookahead`` (turn only): play the river out under every turn leaf
     (``solver.lookahead``) instead of valuing leaves by equity; ``river_cards``
     samples that many river cards instead of all of them. ``leaf_model`` (flop
-    only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves.
+    only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves. ``deep`` (flop only)
+    plays the hand out instead (``solver.deepflop``) on ``(turn cards, rivers for each)``.
     """
     live = card_mask(board)
     combos = []
@@ -168,6 +174,11 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         stacks = (bets[0] + behind[0], bets[1] + behind[1])
         solver = LookaheadSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks,
                                  river_cards=river_cards)
+    elif deep and len(board) == 3:
+        from pokerlab.solver.deepflop import DeepFlopSolver
+
+        stacks = (bets[0] + behind[0], bets[1] + behind[1])
+        solver = DeepFlopSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks, *deep)
     elif leaf_model is not None and len(board) == 3:
         from pokerlab.solver.leafmodel import LeafModelSolver
 
@@ -178,4 +189,5 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     if locks:
         solver.locks.update(locks(solver, combos) if callable(locks) else locks)
     solver.iterate(iterations)
-    return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]))
+    return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]),
+                        bool(deep) and len(board) == 3)

@@ -236,8 +236,9 @@ def _normalize(source, start, n_act, n, sigma):
             total[h] += dst[h]
     base = np.empty(n, source.dtype)
     uniform = source.dtype.type(1.0 / n_act)
+    nothing = source.dtype.type(1e-30)  # sums as small as 1e-40 pass for positive, but dividing by them can fail
     for h in range(n):
-        empty = total[h] <= zero
+        empty = total[h] <= nothing
         base[h] = uniform if empty else zero
         total[h] = one / (one if empty else total[h])
     for a in range(n_act):

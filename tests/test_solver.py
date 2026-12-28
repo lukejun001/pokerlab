@@ -87,6 +87,7 @@ def test_inconsistent_infosets_are_rejected():
 import numpy as np
 
 from pokerlab.engine.cards import parse_cards
+from pokerlab.solver import compiled as ck
 from pokerlab.solver.postflop import ComboPayoffs, solve_spot
 from pokerlab.solver.preflop import CLASSES, PUSH_FOLD_SIZING, solve_preflop
 from pokerlab.solver.ranges import NUM_COMBOS, card_mask, equity_matrices
@@ -348,3 +349,76 @@ def test_realization_interpolates_between_measured_depths():
     a, m, b = (np.array(x[line]["bb"]) for x in (low, mid, high))
     assert np.all(m >= np.minimum(a, b) - 1e-9) and np.all(m <= np.maximum(a, b) + 1e-9)
     assert measured_realization(1000) is None
+
+
+def test_tiny_sums_count_as_nothing():
+    """Products of small chances can end near 1e-40: more than zero, but dividing by it may fail."""
+    source = np.array([[1e-41, 3.0, 0.0], [2e-41, 1.0, -1.0]], np.float32)
+    sigma = np.empty_like(source)
+    ck._normalize(source, 0, 2, 3, sigma)
+    assert sigma.T.tolist() == [[0.5, 0.5], [0.75, 0.25], [0.5, 0.5]]
+
+
+# --- deep flop solving -------------------------------------------------------------
+
+def _flop_spot(size=40, seed=5):
+    rng = np.random.default_rng(seed)
+    board = (48, 33, 6)
+    live = np.flatnonzero(card_mask(board))
+    combos = tuple(np.sort(rng.choice(live, size, replace=False)) for _ in range(2))
+    reach = tuple(rng.random(size) + 0.1 for _ in range(2))
+    tree = build_street(600.0, (0.0, 0.0), (2400.0, 2400.0), 0, Sizing(bets=(0.65,), raises=(1.0,), max_raises=2), 100)
+    return tree, reach, combos, board, (2400.0, 2400.0)
+
+
+def test_a_deep_flop_that_checks_down_equals_equity():
+    from pokerlab.solver.deepflop import DeepFlopSolver
+
+    tree, reach, combos, board, stacks = _flop_spot(24)
+    exact = StreetSolver(tree, reach, ComboPayoffs(combos[0], combos[1], board, 2000))
+    exact.iterate(40)
+    checks = Sizing(bets=(), raises=(), all_in=False)
+    deep = DeepFlopSolver(tree, reach, ComboPayoffs(combos[0], combos[1], board, 2000), combos, board, stacks,
+                          turns=49, rivers=48, turn_sizing=checks, river_sizing=checks)
+    deep.iterate(40)
+    assert len(deep.turns) == 49
+    for node in exact.regrets:
+        assert np.allclose(exact.average_strategy(node), deep.average_strategy(node), atol=0.02)
+    assert np.allclose(exact.expected_values(), deep.expected_values(), atol=0.5)
+
+
+def test_deep_flops_split_the_pot_and_converge():
+    from pokerlab.solver.deepflop import DeepFlopSolver
+
+    tree, reach, combos, board, stacks = _flop_spot()
+    deep = DeepFlopSolver(tree, reach, ComboPayoffs(combos[0], combos[1], board, 200), combos, board, stacks, 8, 3)
+    deep.iterate(25)
+    early = deep.exploitability_pct()
+    deep.iterate(75)
+    assert 0 <= deep.exploitability_pct() < min(early, 2.0)
+    assert sum(deep.expected_values()) == pytest.approx(600, rel=0.03)  # sampled cards treat the two hands a bit apart
+    parts = np.stack([deep._values(child, 0, reach[1], False) for child in tree.nodes[0].children])
+    assert np.allclose((deep.average_strategy(0) * parts).sum(axis=0), deep._values(0, 0, reach[1], False), rtol=1e-3, atol=0.1)
+
+
+def test_sampled_turns_look_like_the_deck():
+    from pokerlab.solver.deepflop import turn_sample
+
+    board = tuple(parse_cards("AhKh2c"))
+    cards = turn_sample(board, 12)
+    assert cards == turn_sample(board, 12) and len(set(cards)) == 12 and not set(cards) & set(board)
+    assert abs(np.bincount(np.array(cards) & 3, minlength=4) - 3).max() <= 1
+    assert np.bincount(np.array(cards) >> 2).max() <= 2
+    assert len(turn_sample(board, 60)) == 49
+
+
+def test_solve_spot_can_play_flops_out():
+    board = tuple(parse_cards("Kd8h4c"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.06, 1.0, 0.004) for s in (1, 2))
+    spot = solve_spot(board, ranges, 600.0, (0.0, 0.0), (2700.0, 2700.0), 0, Sizing(max_raises=2), 100.0, iterations=10,
+                      min_weight=0.02, deep=(6, 2))
+    assert max(len(c) for c in spot.combos) < 120  # the unlikely hands are left out of the solve ...
+    full = spot.full_strategy(0)
+    rare = np.setdiff1d(np.flatnonzero(card_mask(board)), spot.combos[0])
+    assert np.allclose(full[:, rare].sum(axis=0), 1)  # ... but stay in the range
+    assert np.allclose(full.sum(axis=0), 1)

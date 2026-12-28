@@ -76,7 +76,7 @@ class LookaheadSolver(BulkSolver):
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
                  board: tuple[int, ...], stacks: tuple[float, float], river_sizing: Sizing = RIVER_SIZING,
-                 river_cards: int | None = None) -> None:
+                 river_cards: int | None = None, river: RiverCards | None = None) -> None:
         super().__init__(tree, ranges, payoffs)
         if len(board) != 4:
             raise ValueError("lookahead solving needs a turn board")
@@ -91,7 +91,7 @@ class LookaheadSolver(BulkSolver):
         for p in (0, 1):
             held = (_C1[combos[p]][:, None] == self.cards) | (_C2[combos[p]][:, None] == self.cards)
             self.weight.append(46.0 / (44.0 * np.maximum((~held).sum(axis=1), 1)))
-        self.river = RiverCards(combos, board, self.cards)
+        self.river = river or RiverCards(combos, board, self.cards)  # the same for every solve on this turn
         self.leaves = [i for i, node in enumerate(tree.nodes) if node.kind == LEAF and not node.all_in]
         self.subtrees: dict[int, StreetTree] = {}
         for i in self.leaves:

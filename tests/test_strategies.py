@@ -66,6 +66,17 @@ def test_public_records_become_hand_records():
     assert sum(record.net) == -result.rake
 
 
+def test_flops_can_be_played_out(monkeypatch):
+    from pokerlab.solver import deepflop
+
+    seen, build = [], deepflop.DeepFlopSolver.__init__
+    monkeypatch.setattr(deepflop.DeepFlopSolver, "__init__",
+                        lambda self, *a, **k: (build(self, *a, **k), seen.append(len(self.turns)))[0])
+    strategy, _ = heads_up("gto", "CallingStation", 6, deep_flop=[4, 2, 6], turn_lookahead=False, postflop_iterations=20)
+    assert len(seen) > 2 and set(seen) == {4}
+    assert strategy.stats["fallback_hands"] == 0, strategy.last_error
+
+
 def test_gto_with_turn_lookahead_plays_whole_hands():
     strategy, _ = heads_up("gto", "CallingStation", 4, postflop_iterations=25, flop_samples=8,
                            turn_lookahead=True, river_cards=8)

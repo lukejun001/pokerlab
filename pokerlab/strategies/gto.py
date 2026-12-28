@@ -45,6 +45,7 @@ from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
 BETS = ("bet", "raise")
+DEEP_WEIGHT = 0.02  # deep flop solves leave out hands this unlikely (next to the likeliest)
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 
@@ -111,6 +112,7 @@ class GTOStrategy(Strategy):
         multiway_pots: bool = False,
         ring: bool = False,
         exact_sizes: bool = False,
+        deep_flop: tuple[int, int, int] | None = None,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -130,6 +132,9 @@ class GTOStrategy(Strategy):
         self.leaf_model = default_model() if flop_model else None
         if flop_model and self.leaf_model is None:
             raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
+        # Flops solved with the turn and river played out (solver.deepflop) instead: (turn cards, rivers for
+        # each, iterations). Three to eight seconds a decision instead of one or two.
+        self.deep_flop = tuple(deep_flop) if deep_flop else None
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
         self.measured_preflop = measured_preflop
         self.multiway_pots = multiway_pots
@@ -606,6 +611,13 @@ class GTOStrategy(Strategy):
     def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None,
                sizing: Sizing | None = None) -> SpotSolution:
         deep = self.turn_lookahead and len(board) == 4
+        if self.deep_flop and len(board) == 3:
+            turns, rivers, iterations = self.deep_flop
+            return solve_spot(
+                tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
+                sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
+                iterations=iterations, samples=100, min_weight=max(self.min_weight, DEEP_WEIGHT),
+                locks=locks if locks is not None else self._locks(to_act), deep=(turns, rivers))
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
