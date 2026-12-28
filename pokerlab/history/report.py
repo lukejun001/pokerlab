@@ -58,8 +58,12 @@ def render_fit(fit: FitResult) -> str:
         for i in range(0, len(cells), 6):
             lines.append("    " + "   ".join(cells[i:i + 6]))
     lines.append("")
-    lines.append("Mean error by run: " + ", ".join(f"{100 * e:.1f}" for e in fit.history)
-                 + " (last = check run on fresh cards)")
+    if len(fit.history) > 1:
+        kept = min(range(len(fit.history) - 1), key=fit.history.__getitem__)
+        lines.append("Training error in points (baseline, then proposals): "
+                     + ", ".join(f"{100 * e:.1f}" for e in fit.history[:-1])
+                     + (f" (kept proposal {kept})" if kept else " (kept baseline)"))
+    lines.append(f"Mean error on fresh cards: {100 * fit.history[-1]:.1f} points")
     lines.append(f"Turn and river rates rest on few opportunities, so a few points of error there is sampling noise. "
                  f"Stats compared: {len(labels)}.")
     return "\n".join(lines)

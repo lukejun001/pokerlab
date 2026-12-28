@@ -171,6 +171,31 @@ def test_fit_moves_agents_toward_targets():
     SimulationConfig(**config)  # loads as a simulation config
 
 
+def test_fit_rejects_regressions_and_checks_the_kept_settings(monkeypatch):
+    from types import SimpleNamespace
+    from pokerlab.history import fitting
+
+    observed = []
+    scores = iter([.10, .15, .08, .16, .11])
+    def simulate(config, progress):
+        observed.append((config.seed, config.hands, config.lineup[0]["params"].copy()))
+        score = next(scores)
+        return SimpleNamespace(profiles=SimpleNamespace(players={"p": score, "q": score}))
+
+    monkeypatch.setattr(fitting, "run_batch", simulate)
+    monkeypatch.setattr(fitting, "targets", lambda *_: {})
+    monkeypatch.setattr(fitting, "initial_params", lambda _: {"call_range": 0, "bet_frequency": 0})
+    monkeypatch.setattr(fitting, "adjust", lambda params, *_: {k: v+1 for k, v in params.items()})
+    monkeypatch.setattr(fitting, "fit_error", lambda goal, value: value)
+    profiles = SimpleNamespace(players={"p": None, "q": None}, population=lambda: None)
+    fit = fitting.fit_table(profiles, ["p", "q"], hands=100, iterations=3, seed=7)
+    assert fit.history == [.10, .15, .08, .16, .11]
+    assert all(sample[:2] == (7,100) for sample in observed[:-1])
+    assert observed[-1][:2] == (1_000_010,200)
+    assert observed[-1][2] == fit.params["p"] == {"call_range": 1, "bet_frequency": 0}
+    assert fit.errors["p"] == .11
+
+
 def test_cli_profile_fit_and_simulate(hands_dir, tmp_path, capsys):
     profiles_path = tmp_path / "profiles.json"
     assert main(["profile", str(hands_dir), "--min-hands", "1", "--out", str(profiles_path)]) == 0

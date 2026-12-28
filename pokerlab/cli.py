@@ -178,7 +178,7 @@ def cmd_fit(args: argparse.Namespace) -> int:
             print(f"no player has {args.min_hands:,}+ hands; lower --min-hands or name --players", file=sys.stderr)
             return 1
     print(f"Fitting {', '.join(players)}{' + Hero' if args.hero else ''}: "
-          f"{args.iterations} calibration runs of {args.hands:,} hands, then a check run", file=sys.stderr)
+          f"baseline and up to {args.iterations} proposals of {args.hands:,} hands, then a check run", file=sys.stderr)
     fit = fit_table(profiles, players, hero=args.hero, hands=args.hands, iterations=args.iterations,
                     seed=args.seed, workers=args.workers, progress=lambda line: print(line, file=sys.stderr))
     print(render_fit(fit))
