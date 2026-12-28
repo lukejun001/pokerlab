@@ -267,6 +267,10 @@ adds up the saved output of all parts:
 .venv/bin/python -m pokerlab part --sum part1.txt part2.txt part3.txt part4.txt
 ```
 
+`experiments/second-pc.json` is the match a second computer plays as a whole (`part 1/1`):
+`exploit` against the blueprint at three to six seats, 600 deals each. The table sizes take
+turns, so a run cut short has played about as much of each.
+
 The same rule applies in continuous mode: stacks, rebuys and the public
 opponent stats agents see all start fresh at every chunk boundary, so a
 "session" is at most `chunk_size` hands long. Raise `chunk_size` for longer

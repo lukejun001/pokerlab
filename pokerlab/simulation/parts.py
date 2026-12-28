@@ -49,7 +49,9 @@ def play_part(path: str | Path, part: int, parts: int, workers: int = 1) -> Iter
     if not 1 <= part <= parts:
         raise ValueError(f"part {part} of {parts} does not exist")
     name, mark, configs = load(path)
-    tasks = [(i, c, chunk) for i, c in enumerate(configs) for chunk in chunk_plan(c.hands, c.chunk_size)]
+    # The configs take turns, so that a run cut short has played about as much of each.
+    tasks = sorted(((i, c, chunk) for i, c in enumerate(configs) for chunk in chunk_plan(c.hands, c.chunk_size)),
+                   key=lambda t: (t[2][0], t[0]))
     tasks = tasks[part - 1::parts]
     if workers == 1:
         results = map(_play, tasks)

@@ -233,6 +233,8 @@ def test_an_experiment_can_be_shared_between_computers(tmp_path, capsys):
         saved[-1].write_text("a note\n" + capsys.readouterr().out, encoding="utf-8")
     lines = [line for f in saved for line in f.read_text(encoding="utf-8").splitlines()]
     assert sum(line.startswith("{") for line in lines) == 12
+    first = [json.loads(line) for line in saved[0].read_text(encoding="utf-8").splitlines()[1:]]
+    assert [(r["chunk"], r["config"]) for r in first] == [(0, 0), (1, 1), (3, 0), (4, 1)]  # the configs take turns
     for i, seed in ((0, 42), (1, 7)):
         whole = run_batch(SimulationConfig(**{**config, "seed": seed}), progress=False).stats.agents["A"].summary(50)
         mine = next(r for r in add_up(lines + lines[:3]) if (r["config"], r["agent"]) == (i, "A"))  # one came twice
@@ -242,3 +244,15 @@ def test_an_experiment_can_be_shared_between_computers(tmp_path, capsys):
     assert main(["part", "--sum", *map(str, saved)]) == 0 and "config 1, B" in capsys.readouterr().out
     with pytest.raises(ValueError, match="different experiments"):
         add_up([lines[1], lines[2].replace(json.loads(lines[2])["mark"], "0" * 12)])
+
+
+def test_the_second_computers_match_is_playable_and_fits_its_log():
+    from pathlib import Path
+
+    from pokerlab.simulation.batch import chunk_plan
+    from pokerlab.simulation.parts import load
+
+    _, _, configs = load(Path(__file__).parent.parent / "experiments" / "second-pc.json")
+    assert [c.players for c in configs] == [3, 4, 5, 6] and len({c.seed for c in configs}) == 4
+    chunks = sum(len(chunk_plan(c.hands, c.chunk_size)) for c in configs)
+    assert chunks * 3500 < 1024 * 1024  # a line is up to 3.5 kB, and the job's log ends at 1 MB
