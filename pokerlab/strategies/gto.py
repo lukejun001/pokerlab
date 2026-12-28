@@ -51,6 +51,7 @@ SIMILAR, SIMILAR_RIVER = 1.4, 1.1  # a bet this many times bigger or smaller tha
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 _SIZE_CACHE: dict[tuple, PreflopSolution] = {}  # the same for raises of other sizes
+SIZES_KEPT = 16  # of about 5 MB each
 
 
 def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False) -> PreflopSolution:
@@ -494,7 +495,7 @@ class GTOStrategy(Strategy):
         key = (round(self.preflop.stack / TREE_BB), self.preflop_iterations, self.realization, self.measured_preflop,
                sizing, tuple(a for _, a in self.pf_path))
         if key not in _SIZE_CACHE:
-            while len(_SIZE_CACHE) >= 64:
+            while len(_SIZE_CACHE) >= SIZES_KEPT:
                 _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)))
             _SIZE_CACHE[key] = resolve_size(self.preflop, self.pf_path, sizing, self.preflop_iterations, self.realization,
                                             self.measured_preflop)

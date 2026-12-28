@@ -9,7 +9,7 @@ from pokerlab.engine.game import play_hand
 from pokerlab.engine.rake import make_rake_function
 from pokerlab.history.records import HandRecord
 from pokerlab.simulation.configurations import SimulationConfig
-from pokerlab.strategies.gto import pseudo_harmonic
+from pokerlab.strategies.gto import _SIZE_CACHE, SIZES_KEPT, pseudo_harmonic
 
 
 def heads_up(hero_strategy: str, villain: str, deals: int, seed: int = 3, **params):
@@ -392,7 +392,7 @@ def test_hands_with_odd_raise_sizes_stay_on_the_tree():
             hero.observe_hand(result.public_record())
         stats = hero.strategy.stats
         assert stats["fallback_hands"] == 0, hero.strategy.last_error
-        assert stats["preflop_sizes"] > 5
+        assert stats["preflop_sizes"] > 5 and len(_SIZE_CACHE) <= SIZES_KEPT
         if name == "exploit":
             assert stats["preflop_exploit_solves"] > 0
 
