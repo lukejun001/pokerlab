@@ -11,7 +11,7 @@ from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.simulation.controller import PublicStatsTracker
 
-FAST = {"postflop_iterations": 30, "flop_samples": 10}
+FAST = {"deep_flop": None, "postflop_iterations": 30, "flop_samples": 10}
 
 
 def play(hero, villain, deals, seed="lbr", on_villain_act=None):

@@ -8,8 +8,9 @@ updates them with the solved strategy after every action (optionally with a
 probability floor for the opponent, ``villain_floor``), and re-solves the
 current street from the exact game state at each decision
 (``solver.postflop.solve_spot``): exact on the river, together with the river on
-the turn (``turn_lookahead``), and on the flop with the end of the street valued
-by a learned model (``flop_model``).
+the turn (``turn_lookahead``), and on the flop with the turn and river played out
+on a sample of cards (``deep_flop``; with ``None`` a flop ends at the end of the
+street, valued by a learned model, ``flop_model``: several times faster).
 
 At a table with more players ``EquityStrategy`` plays unless two options are
 turned on; both are off because neither has beaten it. ``multiway_pots`` solves
@@ -112,7 +113,7 @@ class GTOStrategy(Strategy):
         multiway_pots: bool = False,
         ring: bool = False,
         exact_sizes: bool = False,
-        deep_flop: tuple[int, int, int] | None = None,
+        deep_flop: tuple[int, int, int] | None = (16, 2, 60),
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -128,12 +129,12 @@ class GTOStrategy(Strategy):
         self.turn_lookahead = turn_lookahead
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
-        # Flop leaves valued by the learned model (solver.leafmodel) instead of equity.
+        # Without ``deep_flop``: flop leaves valued by the learned model (solver.leafmodel) instead of equity.
         self.leaf_model = default_model() if flop_model else None
         if flop_model and self.leaf_model is None:
             raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
-        # Flops solved with the turn and river played out (solver.deepflop) instead: (turn cards, rivers for
-        # each, iterations). Three to eight seconds a decision instead of one or two.
+        # Flops solved with the turn and river played out (solver.deepflop): (turn cards, rivers for
+        # each, iterations). Two to eight seconds of one core for a decision instead of one or two.
         self.deep_flop = tuple(deep_flop) if deep_flop else None
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
         self.measured_preflop = measured_preflop

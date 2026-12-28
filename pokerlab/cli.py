@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -316,6 +317,13 @@ def cmd_attack(args: argparse.Namespace) -> int:
     return 0
 
 
+def live_threads() -> None:
+    """One table with people waiting: let a flop use a few of the processor's cores."""
+    from pokerlab.solver.deepflop import use_threads
+
+    use_threads(max(1, min(4, (os.cpu_count() or 1) // 3)))
+
+
 def cmd_table(args: argparse.Namespace) -> int:
     import webbrowser
 
@@ -327,6 +335,7 @@ def cmd_table(args: argparse.Namespace) -> int:
         raise SystemExit(f"--bots {unknown[0]}: choose from {', '.join(BOTS)} or none")
     if len(kinds) >= args.seats:
         raise SystemExit(f"{len(kinds)} bots leave no seat for you at a table of {args.seats}")
+    live_threads()
     table = Table(args.seats, args.stack_bb, args.think, out=args.out or f"results/table_{time.strftime('%Y%m%d_%H%M%S')}.jsonl")
     for kind in kinds:
         table.add_bot(kind)
@@ -370,6 +379,7 @@ def cmd_pokerth(args: argparse.Namespace) -> int:
         raise SystemExit(f"--bots {unknown[0]}: choose from {', '.join(BOTS)}")
     if not 0 < len(kinds) < args.seats:
         raise SystemExit(f"a table of {args.seats} takes 1 to {args.seats - 1} bots")
+    live_threads()
     bots = {}
     for kind in kinds:
         _, base, strategy = BOTS[kind]

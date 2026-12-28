@@ -97,7 +97,8 @@ def test_reported_odds_are_what_the_bots_do(stored):
 
 
 def test_solvers_report_their_odds():
-    check_odds(deal(["gto", "gto"], 25, postflop_iterations=20, flop_samples=6, turn_lookahead=False, flop_model=False))
+    check_odds(deal(["gto", "gto"], 25, postflop_iterations=20, flop_samples=6, turn_lookahead=False, flop_model=False,
+                    deep_flop=None))
 
 
 def test_choice_luck_is_zero_sum_and_unbiased(stored):

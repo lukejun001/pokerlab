@@ -41,6 +41,14 @@ _C1 = np.array([c[0] for c in COMBOS])
 _C2 = np.array([c[1] for c in COMBOS])
 
 
+def river_sample(board: tuple[int, ...], size: int | None) -> np.ndarray:
+    """All river cards, or a fixed sample of ``size`` per board, so that solving again agrees."""
+    unseen = [c for c in range(52) if c not in board]
+    if size and size < len(unseen):
+        unseen = sorted(random.Random(f"rivers-{tuple(sorted(board))}").sample(unseen, size))
+    return np.array(unseen)
+
+
 class RiverCards:
     """Per river card, both players' live hands sorted by strength (padded to a common length)."""
 
@@ -60,6 +68,13 @@ class RiverCards:
             self.rank.append(np.take_along_axis(strength, live, axis=1))
             self.c1.append(c1[live])
             self.c2.append(c2[live])
+        # Chance weight per hand: of the 46 cards our hand leaves, 44 are possible rivers against any
+        # opponent hand; averaging over the sampled cards our hand does not hold keeps every hand's
+        # total weight at one (exact, 1/44, when all cards are used).
+        self.weight = []
+        for p in (0, 1):
+            held = (_C1[combos[p]][:, None] == cards) | (_C2[combos[p]][:, None] == cards)
+            self.weight.append(46.0 / (44.0 * np.maximum((~held).sum(axis=1), 1)))
         for p in (0, 1):  # where the identical combo sits in the other player's sorted list
             o = 1 - p
             same = np.full(self.live[p].shape, -1, dtype=np.int64)
@@ -76,22 +91,13 @@ class LookaheadSolver(BulkSolver):
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
                  board: tuple[int, ...], stacks: tuple[float, float], river_sizing: Sizing = RIVER_SIZING,
-                 river_cards: int | None = None, river: RiverCards | None = None) -> None:
+                 river_cards: int | None = None) -> None:
         super().__init__(tree, ranges, payoffs)
         if len(board) != 4:
             raise ValueError("lookahead solving needs a turn board")
-        unseen = [c for c in range(52) if c not in board]
-        if river_cards and river_cards < len(unseen):  # a fixed sample per board, so re-solves agree
-            unseen = sorted(random.Random(f"rivers-{tuple(sorted(board))}").sample(unseen, river_cards))
-        self.cards = np.array(unseen)
-        # Chance weight per hand: of the 46 cards our hand leaves, 44 are possible rivers against any
-        # opponent hand; averaging over the sampled cards our hand does not hold keeps every hand's
-        # total weight at one (exact, 1/44, when all cards are used).
-        self.weight = []
-        for p in (0, 1):
-            held = (_C1[combos[p]][:, None] == self.cards) | (_C2[combos[p]][:, None] == self.cards)
-            self.weight.append(46.0 / (44.0 * np.maximum((~held).sum(axis=1), 1)))
-        self.river = river or RiverCards(combos, board, self.cards)  # the same for every solve on this turn
+        self.cards = river_sample(board, river_cards)
+        self.river = RiverCards(combos, board, self.cards)
+        self.weight = self.river.weight
         self.leaves = [i for i, node in enumerate(tree.nodes) if node.kind == LEAF and not node.all_in]
         self.subtrees: dict[int, StreetTree] = {}
         for i in self.leaves:

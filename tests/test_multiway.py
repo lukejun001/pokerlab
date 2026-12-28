@@ -126,7 +126,7 @@ def test_the_bot_solves_multiway_pots_at_the_table(street):
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
     hero = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint", "strategy_params": {
-        "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False}}})
+        "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False, "deep_flop": None}}})
     hero.strategy.live.iterations = 4
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     rng = random.Random(8)

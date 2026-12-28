@@ -132,7 +132,7 @@ def add_wins(twice_wins, rows, cols):
 
 # --- terminals ------------------------------------------------------------------
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def mass_kernel(c1p, c2p, same, c1o, c2o, w, out):
     """Opponent weight each hand can face, per terminal column (``w``: opponent hands x terminals)."""
     t_n = w.shape[1]
@@ -154,7 +154,7 @@ def mass_kernel(c1p, c2p, same, c1o, c2o, w, out):
                 out[i, t] += w[s, t]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def showdown_kernel(order_p, rank_p, c1p, c2p, order_o, rank_o, c1o, c2o, w, mass, out):
     """Opponent weight each hand beats (ties half): ``(mass + weaker - stronger) / 2``.
 
@@ -201,7 +201,7 @@ def showdown_kernel(order_p, rank_p, c1p, c2p, order_o, rank_o, c1o, c2o, w, mas
             out[h, t] -= half * (total[t] - cards[a, t] - cards[b, t])
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def gather(reach, ids, out):
     """Rows ``ids`` of ``reach`` as the columns of ``out``."""
     for h in range(out.shape[0]):
@@ -209,7 +209,7 @@ def gather(reach, ids, out):
             out[h, t] = reach[ids[t], h]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def settle(values, ids, cols, won, lost, equity, mass):
     """``values[ids[t]] = won[t] * equity[:, t] + lost[t] * mass[:, cols[t]]`` (no equity term if it is empty)."""
     showdown = equity.shape[1] > 0
@@ -223,7 +223,7 @@ def settle(values, ids, cols, won, lost, equity, mass):
 
 # --- tree sweeps ----------------------------------------------------------------
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _normalize(source, start, n_act, n, sigma):
     """Positive part of ``n_act`` rows of ``source``, normalized per hand (uniform where all are zero)."""
     zero, one = source.dtype.type(0), source.dtype.type(1)
@@ -247,7 +247,7 @@ def _normalize(source, start, n_act, n, sigma):
             dst[h] = dst[h] * total[h] + base[h]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def forward(kind, player, child_start, n_act, children, row, p, sigma_p, sigma_o, reach_p, reach_o, start=0, stop=-1):
     """Reach of both players at every node, given each node's action rows in ``sigma``.
 
@@ -268,7 +268,7 @@ def forward(kind, player, child_start, n_act, children, row, p, sigma_p, sigma_o
                 reach_p[c] = reach_p[i]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def backward(kind, player, child_start, n_act, children, row, p, sigma_p, values, regrets, sums, reach_p,
              weight, discount, mode):
     """Values from the terminals up; in ``TRAIN`` mode also the regret update (old regrets times
@@ -308,7 +308,7 @@ def backward(kind, player, child_start, n_act, children, row, p, sigma_p, values
                     sums[r, h] += weight * reach_p[i, h] * sigma_p[r, h]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def match_all(kind, player, n_act, row, p, regrets, sigma):
     """Current strategy of player ``p`` at all its nodes."""
     for i in range(len(kind)):
@@ -344,7 +344,7 @@ def leaf_network(equity, by_hand, by_leaf, w_equity, w2, b2, w3, b3, out):
 
 # --- river subtrees under turn leaves -----------------------------------------------
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _river_card(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
                 weight, discount, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
                 regrets_p, regrets_o, sums_p, sums_o, work, out):
@@ -410,12 +410,12 @@ def _river_card(kind, player, child_start, n_act, children, row, folder, pots, b
             out[l, live_p[h]] += values[roots[l], h]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _work_size(nodes, rows_p, rows_o, terms, n_p, n_o):
     return (rows_p + 2 * nodes + 2 * terms) * n_p + (rows_o + nodes + terms) * n_o
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def river_pass(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
                weight, discount, count_p, count_o, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
                regrets_p, regrets_o, sums_p, sums_o):

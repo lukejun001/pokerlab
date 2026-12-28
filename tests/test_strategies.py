@@ -13,7 +13,8 @@ from pokerlab.strategies.gto import pseudo_harmonic
 
 
 def heads_up(hero_strategy: str, villain: str, deals: int, seed: int = 3, **params):
-    """Duplicate heads-up hands in-process, so the strategy's counters can be inspected."""
+    """Duplicate heads-up hands in-process, so the strategy's counters can be inspected. Flops are quick unless asked."""
+    params = {"deep_flop": None, **params}
     config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": villain}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
@@ -139,7 +140,7 @@ def test_gto_solves_heads_up_pots_at_a_full_table():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, 
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, "deep_flop": None, 
         "postflop_iterations": 15, "flop_samples": 8}})
     s = hero.strategy
     checked = []
@@ -167,7 +168,7 @@ def test_gto_plays_the_six_handed_solution_preflop():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    params = {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, "postflop_iterations": 10, "flop_samples": 6}}
+    params = {"strategy": "gto", "strategy_params": {"multiway_pots": True, "ring": True, "deep_flop": None, "postflop_iterations": 10, "flop_samples": 6}}
     agents = {k: create_agent("Experimental", f"h{k}", k, params) for k in range(6)}
     for hand in range(30):
         play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
@@ -183,7 +184,7 @@ def test_exploit_learns_and_locks_at_a_full_table():
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
-    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {"multiway_pots": True, "ring": True, 
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {"multiway_pots": True, "ring": True, "deep_flop": None, 
         "postflop_iterations": 10, "flop_samples": 6}})
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     for hand in range(60):
@@ -203,7 +204,7 @@ def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
     hero = create_agent("Experimental", "Hero", 3, {"strategy": "exploit", "strategy_params": {
-        "postflop_iterations": 10, "turn_lookahead": False, "flop_model": False, "multiway": 0}})
+        "postflop_iterations": 10, "turn_lookahead": False, "flop_model": False, "deep_flop": None, "multiway": 0}})
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     for hand in range(40):
         result = play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6,

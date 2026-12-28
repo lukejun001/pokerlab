@@ -401,6 +401,23 @@ def test_deep_flops_split_the_pot_and_converge():
     assert np.allclose((deep.average_strategy(0) * parts).sum(axis=0), deep._values(0, 0, reach[1], False), rtol=1e-3, atol=0.1)
 
 
+def test_threads_do_not_change_a_deep_flop():
+    from pokerlab.solver.deepflop import DeepFlopSolver, use_threads
+
+    tree, reach, combos, board, stacks = _flop_spot()
+    solvers = []
+    try:
+        for threads in (3, 1):
+            use_threads(threads)
+            payoffs = ComboPayoffs(combos[0], combos[1], board, 200)
+            solvers.append(DeepFlopSolver(tree, reach, payoffs, combos, board, stacks, 6, 2))
+            solvers[-1].iterate(8)
+    finally:
+        use_threads(1)
+    for node in solvers[0].regrets:
+        assert np.array_equal(solvers[0].regrets[node], solvers[1].regrets[node])
+
+
 def test_sampled_turns_look_like_the_deck():
     from pokerlab.solver.deepflop import turn_sample
 
