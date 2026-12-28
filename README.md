@@ -496,8 +496,27 @@ yet significant. Against Slumbot, 500 hands of the GTO strategy came out at
 results below for a longer run). These numbers measure results against particular opponents, not
 exploitability; the local best response below measures the latter.
 
+**How good is the flop play?** Matches are too noisy to tell two flop solvers apart, so
+this was measured on 21 flops instead, reached in seven common ways with the ranges of the
+stored six-handed strategy (up to 330 hands a player). The yardstick is the same game solved
+almost exactly: every turn card, five rivers for each, 90 rounds. One player's flop
+play is replaced by the method under test, both players adapt to that, and the
+yardstick says how much the player loses:
+
+| flop play | gives up, % of the pot | first to act | last to act | time |
+|---|---|---|---|---|
+| quick: learned values at the end of the flop (the default until now) | 4.15 +/- 0.64 | 4.3 | 4.0 | 0.3 s |
+| `deep_flop=[16,2,60]` | **1.36 +/- 0.23** | 1.6 | 1.2 | 3.2 s |
+
+The deep solve is better in all 42 cases (21 flops, two players). The saving is about 0.17bb a
+flop in pots raised once and 0.43bb in re-raised ones, against an opponent who
+plays perfectly; people punish mistakes less. The yardstick itself is about 1% from
+settled, and has the bot's own bet sizes. On five of the flops
+other budgets gave up 1.8% (8 turns, 100 rounds), 1.5% (12, 80), 1.4% (16, 60: the default)
+and 1.0% (24, 80, for twice the time).
+
 **Exploitability: local best response** (`results/bench_lbr.json`), also measured
-before those changes. The two `exploit` rows are unreliable (LBR's shadow copy modeled the
+before the flop model, the turn lookahead and preflop exploitation. The two `exploit` rows are unreliable (LBR's shadow copy modeled the
 wrong player's tendencies); the corrected runs are in the next table. LBR
 knows the strategy (through a shadow copy) but not its cards, and bets,
 raises, calls or folds greedily against the strategy's actual range and fold
