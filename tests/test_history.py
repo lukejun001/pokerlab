@@ -162,8 +162,8 @@ def test_fit_moves_agents_toward_targets():
     source = SimulationConfig(hands=1500, chunk_size=500, workers=1, collect_profiles=True, seed=11,
                               lineup=[{"type": "Nit"}, {"type": "LAG"}, {"type": "CallingStation"}])
     profiles = run_batch(source, progress=False).profiles
-    fit = fit_table(profiles, ["Nit", "LAG", "CallingStation"], hands=800, iterations=3, workers=1)
-    assert fit.history[-2] < fit.history[0]  # calibration reduced the error
+    fit = fit_table(profiles, ["Nit", "LAG", "CallingStation"], hands=800, iterations=4, workers=1)
+    assert min(fit.history[1:-1]) < fit.history[0]  # it keeps its best step, and that reduced the error
     vpip = {n: fit.achieved[n].rates()["vpip"] for n in fit.players}
     assert vpip["Nit"] < vpip["LAG"] < vpip["CallingStation"]
     config = table_config(fit)

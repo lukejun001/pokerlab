@@ -712,8 +712,9 @@ The values come from the stored six-handed strategy playing the hand on with all
 known. On 700 hands between six stored-strategy bots, the spread of a player's result
 fell from 10.0bb a hand (7.6 with the board's luck removed) to 4.1bb, so about 3.3
 times fewer hands prove the same difference. It does not help against the built-in opponents, which
-play nothing like the stored strategy, or people, whose odds nobody knows. `attack`
-uses it. In simulations every bot also starts each hand with random numbers of its
+play nothing like the stored strategy, or people, whose odds nobody knows. Between bots
+that solve live it has not been shown to help (20 pots, and 300 heads-up hands), so
+`attack` uses it only against `blueprint`. In simulations every bot also starts each hand with random numbers of its
 own, so two versions on the same deals meet the same luck until they act differently.
 
 One known weakness: opponent ranges

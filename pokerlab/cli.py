@@ -285,7 +285,9 @@ def cmd_attack(args: argparse.Namespace) -> int:
 
     from pokerlab.agents.sparring import ATTACKS, attack_lineup
     from pokerlab.simulation.configurations import SimulationConfig
+    from pokerlab.strategies.base import parse_spec
 
+    STORED = (("blueprint", {}), ("blueprint", {"resolve": False}))
     attacks = [a.strip() for a in args.attacks.split(",")] if args.attacks else [
         a for a in ATTACKS if args.attacker or a != "trained"]
     rows = []
@@ -294,7 +296,9 @@ def cmd_attack(args: argparse.Namespace) -> int:
     for attack in attacks:
         config = SimulationConfig(
             name=f"attack_{attack}", hands=args.deals, seed=args.seed, players=args.players, starting_stack_bb=100,
-            rake={"percentage": 0.0, "cap": None}, duplicate=True, luck_adjust="choices", chunk_size=args.chunk_size,
+            rake={"percentage": 0.0, "cap": None}, duplicate=True, chunk_size=args.chunk_size,
+            # Everybody's choices are only worth taking out where the stored strategy is what is played.
+            luck_adjust="choices" if parse_spec(args.target) in STORED else True,
             workers=args.workers, chunk_timeout_s=24 * 3600,
             lineup=attack_lineup(args.target, attack, args.attacker, args.players))
         result = run_batch(config, progress=args.progress)
