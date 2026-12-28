@@ -46,10 +46,11 @@ def test_lbr_needs_a_solver_target():
         create_agent("LBR", "LBR", 1, {"target": "equity"})
 
 
-def test_lbr_shadow_reproduces_the_targets_ranges():
-    """With only solved bet sizes, the shadow's range for the target equals the target's own."""
+@pytest.mark.parametrize("sizes", [(), (0.5, 1.25, 2.0)])
+def test_lbr_shadow_reproduces_the_targets_ranges(sizes):
+    """The shadow's range for the target equals the target's own, whatever sizes LBR bets."""
     hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": FAST})
-    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "extra_sizes": ()})
+    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "extra_sizes": sizes})
     diffs = []
 
     def check(obs):
@@ -98,8 +99,10 @@ def test_lbr_plays_against_exploit_and_with_preflop_calls():
 
 
 def test_deep_lbr_values_its_actions_with_a_full_best_response():
+    """With solved bet sizes only: after others the target may rule our hand out, and then there is nothing to value."""
     hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": FAST})
-    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "deep": True, "deep_iterations": 8})
+    lbr = create_agent("LBR", "LBR", 6, {"target": "gto", "target_params": FAST, "deep": True, "deep_iterations": 8,
+                                         "extra_sizes": ()})
     seen = []
     original = lbr._deep_values
 
@@ -109,7 +112,7 @@ def test_deep_lbr_values_its_actions_with_a_full_best_response():
         return values
 
     lbr._deep_values = record
-    play(hero, lbr, 4)
+    play(hero, lbr, 8)
     assert lbr.stats["broken_hands"] == 0, lbr.last_error
     assert {4, 5} & {n for n, v in seen if v}
     assert all(np.isfinite(list(v.values())).all() for _, v in seen)
