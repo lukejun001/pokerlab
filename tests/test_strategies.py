@@ -395,3 +395,50 @@ def test_hands_with_odd_raise_sizes_stay_on_the_tree():
         assert stats["preflop_sizes"] > 5
         if name == "exploit":
             assert stats["preflop_exploit_solves"] > 0
+
+
+def test_odd_bets_after_the_flop_are_read_at_their_own_size():
+    from pokerlab.engine.actions import Action, ActionType
+
+    class Bettor:
+        """Calls before the flop, then bets and raises odd shares of the pot."""
+
+        def __init__(self, seed):
+            self.rng = random.Random(seed)
+
+        def new_hand(self, hand_id):
+            pass
+
+        def observe_hand(self, record):
+            pass
+
+        def act(self, obs):
+            kind = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+            if obs.street > 0 and obs.can(kind) and self.rng.random() < 0.6:
+                to = obs.current_bet + int((obs.pot + obs.to_call) * self.rng.choice((0.2, 0.5, 1.0, 1.5, 2.2)))
+                return Action(kind, max(obs.min_raise_to, min(obs.max_raise_to, to)))
+            return Action.check() if obs.can(ActionType.CHECK) else Action.call()
+
+    config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "Nit"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": {
+        "deep_flop": None, "preflop_iterations": 200, "postflop_iterations": 10, "flop_samples": 6,
+        "turn_lookahead": False, "river_iterations": 20}})
+    read, mapped = [], hero.strategy._map_action
+
+    def record(tree, node, a, amount):
+        i = mapped(tree, node, a, amount)
+        if a.street > 0 and a.type in (ActionType.BET, ActionType.RAISE) and a.seat != hero.strategy.me:
+            level = max(tree.nodes[node].bets)
+            read.append((tree.nodes[node].amounts[i] - level) / (a.amount - level))
+        return i
+
+    hero.strategy._map_action = record
+    for hand in range(30):
+        play_hand(agents={0: hero, 1: Bettor(hand)}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000},
+                  game=game, rake_function=rake, deck_rng=random.Random(f"bets-{hand}"), hand_id=hand, strict=True)
+    stats = hero.strategy.stats
+    assert stats["fallback_hands"] == 0, hero.strategy.last_error
+    assert stats["exact_sizes"] > 5 and stats["translated"] == 0
+    assert len(read) > 15 and 1 / 1.45 < min(read) and max(read) < 1.45

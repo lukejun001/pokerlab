@@ -41,12 +41,13 @@ from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSoluti
                                      resolve_size, solve_preflop, with_size)
 from pokerlab.solver.ranges import COMBOS, card_mask, combo_index, expand_classes
 from pokerlab.solver.ring import RingLine, follow, ring_solution
-from pokerlab.solver.street import DECISION, Sizing, StreetTree
+from pokerlab.solver.street import DECISION, Sizing, StreetTree, build_street
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
 BETS = ("bet", "raise")
 UNLIKELY = 0.03  # solves over several streets leave out the least likely hands, up to this share of a range
+SIMILAR, SIMILAR_RIVER = 1.4, 1.1  # a bet this many times bigger or smaller than a solved size is read as that size
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 _SIZE_CACHE: dict[tuple, PreflopSolution] = {}  # the same for raises of other sizes
@@ -114,7 +115,7 @@ class GTOStrategy(Strategy):
         flop_model: bool = True,
         multiway_pots: bool = False,
         ring: bool = False,
-        exact_sizes: bool = False,
+        exact_sizes: bool = True,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
     ) -> None:
         super().__init__(seed)
@@ -143,8 +144,8 @@ class GTOStrategy(Strategy):
         self.measured_preflop = measured_preflop
         self.multiway_pots = multiway_pots
         self.ring = ring
-        # After a bet unlike every size in the tree, solve its street again with that size in it, so the
-        # bettor's range is the one that bets this much (instead of the nearest solved size's).
+        # After a bet unlike every size in the tree, solve its street with that size in it, so the bettor's range
+        # is the one that bets this much. Without it the bet is taken for a smaller or a bigger one at random.
         self.exact_sizes = exact_sizes
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
@@ -523,20 +524,17 @@ class GTOStrategy(Strategy):
         spot, node = self.spot, self.spot_node
         usable = (spot is not None and self.spot_street == a.street and spot.tree.nodes[node].kind == DECISION
                   and spot.tree.nodes[node].player == actor and not (self._shadow and a.seat == self.me))
+        board = obs.board[: 2 + a.street]
         if not usable:
-            state = self._street_state(obs.history, k, obs)
-            spot = self._solve(obs.board[: 2 + a.street], state, to_act=actor)
+            state, node = self._street_state(obs.history, k, obs), 0
+            tree = build_street(state["pot"], state["bets"], state["behind"], actor, self.sizing, self.big_blind,
+                                state["acted"], state["raises"], state["last_raise"])
+            spot = self._solve(board, state, to_act=actor, sizing=self._exact_sizing(tree, 0, a, a.street))
             self.stats["solves"] += 1
-            node = 0
             self.spot_street = a.street
-        fraction = self._odd_size(spot.tree, node, a) if self.exact_sizes else None
-        if fraction:
-            near = min(self.sizing.bets, key=lambda b: abs(math.log(b / fraction)))
-            keep = tuple(b for b in self.sizing.bets if b != near)[:1]  # as many sizes as usual: no slower
-            exact = replace(self.sizing, bets=keep + (fraction,), raises=(fraction,))
-            state = self._street_state(obs.history, k, obs)
-            spot, node = self._solve(obs.board[: 2 + a.street], state, to_act=actor, sizing=exact), 0
-            self.stats["exact_sizes"] += 1
+        elif exact := self._exact_sizing(spot.tree, node, a, a.street):
+            spot, node = self._solve(board, self._street_state(obs.history, k, obs), to_act=actor, sizing=exact), 0
+            self.stats["solves"] += 1
         idx = self._map_action(spot.tree, node, a, a.amount if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
         self._apply(spot, node, idx, actor)
 
@@ -552,10 +550,10 @@ class GTOStrategy(Strategy):
         self.spot = spot
         self.spot_node = spot.tree.nodes[node].children[idx]
 
-    @staticmethod
-    def _odd_size(tree: StreetTree, node_id: int, a: ActionRecord, similar: float = 1.4) -> float | None:
-        """The size of a bet as a fraction of the pot, if no solved size is close to it."""
-        if a.type not in (ActionType.BET, ActionType.RAISE):
+    def _exact_sizing(self, tree: StreetTree, node_id: int, a: ActionRecord, street: Street) -> Sizing | None:
+        """Our bet sizes with the size of this bet in place of the nearest one (no slower to solve); None if a solved
+        size is close to it. The river is quick, so there "close" means much closer."""
+        if not self.exact_sizes or a.type not in (ActionType.BET, ActionType.RAISE):
             return None
         node = tree.nodes[node_id]
         level, mine = node.bets[1 - node.player], node.bets[node.player]
@@ -563,9 +561,15 @@ class GTOStrategy(Strategy):
         x = (a.amount - level) / pot
         solved = [(t - level) / pot for t, name in zip(node.amounts, node.actions)
                   if name.startswith(BETS) or name == "allin"]
+        similar = SIMILAR_RIVER if street == Street.RIVER else SIMILAR
         if x <= 0 or a.amount <= mine or any(1 / similar < x / max(y, 1e-9) < similar for y in solved):
             return None
-        return round(x, 3)
+        self.stats["exact_sizes"] += 1
+        x = round(x, 3)
+        if level > 0:
+            return replace(self.sizing, raises=(x,))
+        near = min(self.sizing.bets, key=lambda b: abs(math.log(b / x)), default=None)
+        return replace(self.sizing, bets=tuple(b for b in self.sizing.bets if b != near) + (x,))
 
     def _map_action(self, tree: StreetTree, node_id: int, a: ActionRecord, amount: float) -> int:
         node = tree.nodes[node_id]
@@ -590,6 +594,8 @@ class GTOStrategy(Strategy):
 
         x = frac(amount)
         sizes.sort(key=lambda s: s[1])
+        if self.exact_sizes:  # a size that is not close to a solved one was put into the tree
+            return min(sizes, key=lambda s: abs(math.log(max(frac(s[1]), 1e-9) / max(x, 1e-9))))[0]
         below = [s for s in sizes if frac(s[1]) <= x]
         above = [s for s in sizes if frac(s[1]) >= x]
         if not below:
