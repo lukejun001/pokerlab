@@ -149,8 +149,11 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                last_raise: float | None = None, iterations: int = 150, samples: int = 60,
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
                river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
-               keep: tuple[int, int] | None = None, others: bool = False) -> SpotSolution:
+               keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
+
+    ``drop`` leaves out each range's least likely hands, as many as hold this share of its weight together. (Never cut
+    by how unlikely a single hand is: after a surprising action hundreds of unlikely hands can be most of a range.)
 
     ``ranges`` are 1326-vectors of reach weights; combos touching the board or
     lighter than ``min_weight`` (relative to the heaviest) are dropped.
@@ -174,6 +177,9 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     for p, r in enumerate(ranges):
         top = r.max() if r.size else 0.0
         used = r > top * min_weight if top > 0 else live.copy()
+        if drop and top > 0:
+            order = np.argsort(r, kind="stable")
+            used[order[np.cumsum(r[order]) <= drop * r.sum()]] = False
         if keep and keep[0] == p:
             used[keep[1]] |= live[keep[1]]
         combos.append(np.flatnonzero(used))

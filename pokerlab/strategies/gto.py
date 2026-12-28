@@ -46,7 +46,7 @@ from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
 BETS = ("bet", "raise")
-LIKELY = 0.02  # solves over several streets leave out hands less likely than this, next to the likeliest
+UNLIKELY = 0.03  # solves over several streets leave out the least likely hands, up to this share of a range
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 
@@ -626,7 +626,7 @@ class GTOStrategy(Strategy):
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
             iterations=iterations, samples=100 if flop else self.flop_samples,
-            min_weight=max(self.min_weight, LIKELY) if flop or turn else self.min_weight,
+            min_weight=0.0 if flop or turn else self.min_weight, drop=UNLIKELY if flop or turn else 0.0,
             locks=locks if locks is not None else self._locks(to_act),
             lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
             keep=(to_act, self._own) if self._own is not None and to_act == self.post_player[self.me] else None,
