@@ -27,6 +27,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from pokerlab.agents import create_agent
+from pokerlab.analysis.choices import choice_luck
 from pokerlab.analysis.luck import luck_adjustments
 from pokerlab.analysis.statistics import StatsCollector, action_flags
 from pokerlab.engine.cards import cards_str
@@ -204,6 +205,9 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
             while button not in active:
                 button = (button + 1) % n
 
+            for agent in agents.values():
+                agent.new_hand(hand_id)
+            odds = [] if config.luck_adjust == "choices" else None
             try:
                 result = play_hand(
                     agents=agents,
@@ -218,6 +222,7 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
                     player_stats=tracker.snapshot,
                     max_actions=config.max_actions_per_hand,
                     strict=config.strict,
+                    odds=odds,
                 )
             except StalledHandError as exc:
                 if config.strict:
@@ -239,9 +244,13 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
             stats.record(result, seat_agents)
             adjusted = dict(result.net)
             if config.luck_adjust:
-                board_luck = luck_adjustments(result, config.small_blind, config.big_blind)
+                own = {seat: agents[seat].take_correction() for seat in result.seats}
+                if odds is not None:
+                    luck, own = choice_luck(result, odds, config.small_blind, config.big_blind), dict.fromkeys(own, 0.0)
+                else:
+                    luck = luck_adjustments(result, config.small_blind, config.big_blind)
                 for seat in result.seats:
-                    adjusted[seat] = result.net[seat] - board_luck[seat] - agents[seat].take_correction()
+                    adjusted[seat] = result.net[seat] - luck[seat] - own[seat]
                     if deal_nets is None:
                         stats.record_adjusted(names[seat], adjusted[seat] / bb)
             if deal_nets is not None:

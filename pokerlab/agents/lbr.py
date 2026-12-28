@@ -127,6 +127,12 @@ class LBRAgent(Agent):
 
     # --- entry points ----------------------------------------------------------
 
+    def new_hand(self, hand_id: int) -> None:
+        super().new_hand(hand_id)
+        self._copy.new_hand(hand_id)
+        if self._table:
+            self._table.new_hand(hand_id)
+
     def act(self, obs: Observation) -> Action:
         if self._broken_hand == obs.hand_id:
             return check_or_call(obs)

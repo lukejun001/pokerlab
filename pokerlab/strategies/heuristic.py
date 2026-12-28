@@ -13,6 +13,7 @@ This is a reasonable starting point to beat, not a strong poker AI.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from pokerlab.agents.heuristics import (
@@ -31,7 +32,7 @@ from pokerlab.agents.heuristics import (
     was_preflop_aggressor,
 )
 from pokerlab.agents.opponents import HeuristicAgent
-from pokerlab.engine.actions import Action
+from pokerlab.engine.actions import Action, resampled
 from pokerlab.engine.observations import Observation, Street
 from pokerlab.strategies.base import Strategy
 
@@ -71,6 +72,10 @@ class EquityStrategy(Strategy):
         self.ranges.rng = self.rng  # one RNG stream for the whole strategy
 
     def decide(self, obs: Observation) -> Action:
+        return replace(self._decide(obs), odds=lambda: resampled(
+            lambda: self._decide(obs), self.rng, f"{self.seed}-{obs.hand_id}-{len(obs.history)}"))
+
+    def _decide(self, obs: Observation) -> Action:
         if obs.street == Street.PREFLOP:
             return self.ranges.preflop(obs, PreflopSpot.from_obs(obs), preflop_percentile(obs.hole_cards))
         return self.postflop(obs)

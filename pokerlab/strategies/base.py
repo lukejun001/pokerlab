@@ -29,10 +29,15 @@ class Strategy(ABC):
 
     def __init__(self, seed: int | str = 0, **params: Any) -> None:
         self.params = params
+        self.seed = seed
         self.rng = random.Random(seed)
 
     @abstractmethod
     def decide(self, observation: Observation) -> Action: ...
+
+    def new_hand(self, hand_id: int) -> None:
+        """See ``Agent.new_hand``. A strategy made of others passes this on."""
+        self.rng.seed(f"{self.seed}-{hand_id}")
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         """Public result of each finished hand, for opponent modeling."""
@@ -52,6 +57,9 @@ class AgentStrategy(Strategy):
 
     def decide(self, observation: Observation) -> Action:
         return self.agent.act(observation)
+
+    def new_hand(self, hand_id: int) -> None:
+        self.agent.new_hand(hand_id)
 
     def observe_hand(self, record: PublicHandRecord) -> None:
         self.agent.observe_hand(record)

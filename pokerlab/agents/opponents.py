@@ -14,7 +14,7 @@ number of opponents and observed opponent tendencies.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pokerlab.agents.base import Agent
@@ -41,7 +41,7 @@ from pokerlab.agents.heuristics import (
     table_fold_frequency,
     was_preflop_aggressor,
 )
-from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.actions import Action, ActionType, resampled
 from pokerlab.engine.observations import Observation, Street
 
 BASE_DEFAULTS: dict[str, Any] = {
@@ -104,6 +104,10 @@ class HeuristicAgent(Agent):
     # --- dispatch ------------------------------------------------------------
 
     def act(self, obs: Observation) -> Action:
+        return replace(self.decide(obs), odds=lambda: resampled(
+            lambda: self.decide(obs), self.rng, f"{self.seed}-{obs.hand_id}-{len(obs.history)}"))
+
+    def decide(self, obs: Observation) -> Action:
         if obs.street == Street.PREFLOP:
             return self.preflop(obs, PreflopSpot.from_obs(obs), preflop_percentile(obs.hole_cards))
         return self.postflop(obs, self.spot(obs))

@@ -147,6 +147,7 @@ def play_hand(
     max_actions: int = 500,
     strict: bool = False,
     on_deal: Callable[[dict[int, tuple[int, int]]], None] | None = None,
+    odds: list | None = None,
 ) -> HandResult:
     """Play one hand to completion and return its summary.
 
@@ -154,6 +155,7 @@ def play_hand(
     ``stacks`` maps seat -> chips for every seat in ``seats``.
     ``on_deal`` is told everyone's hole cards once they are dealt, for a table
     that shows people their own; agents never see it.
+    ``odds`` collects, for each action, what it was drawn from (``Action.odds``), or None.
     """
     order = seat_order(seats, button_seat)
     n = len(order)
@@ -282,6 +284,8 @@ def play_hand(
                 errors.append(f"seat {seat}: {type(exc).__name__}: {exc}")
             action = Action.check() if ActionType.CHECK in legal else Action.fold()
         decision_time[seat] = decision_time.get(seat, 0.0) + time.perf_counter() - started
+        if odds is not None:
+            odds.append(action.odds() if callable(action.odds) else action.odds)
 
         street = Street(state.street_index)
         if action.type is ActionType.FOLD:

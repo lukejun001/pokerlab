@@ -22,7 +22,7 @@ from __future__ import annotations
 import numpy as np
 
 from pokerlab.agents.heuristics import check_or_call, check_or_fold, raise_to
-from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import Observation, Street
 from pokerlab.solver.ahead import AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
@@ -173,10 +173,13 @@ class MultiwayPlay:
         probs = solver.strategy(solver.trail[-1])[:, combo_index(obs.hole_cards)]
         probs = np.where(probs < self.table.min_probability, 0, probs)
         k = self.table.rng.choices(range(len(probs)), weights=probs.tolist())[0]
-        action, amount = node.actions[k], node.amounts[k]
         self.table.stats[f"multiway {obs.street.name.lower()}"] += 1
-        if action == "fold":
-            return check_or_fold(obs)
-        if action == "call" or not (obs.can(ActionType.BET) or obs.can(ActionType.RAISE)):
-            return check_or_call(obs)
-        return raise_to(obs, amount - solver.start[node.player])
+
+        def action(k: int) -> Action:
+            if node.actions[k] == "fold":
+                return check_or_fold(obs)
+            if node.actions[k] == "call" or not (obs.can(ActionType.BET) or obs.can(ActionType.RAISE)):
+                return check_or_call(obs)
+            return raise_to(obs, node.amounts[k] - solver.start[node.player])
+
+        return with_odds(action(k), [(action(j), float(p)) for j, p in enumerate(probs) if p > 0])

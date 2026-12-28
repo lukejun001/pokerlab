@@ -29,7 +29,13 @@ class Agent(ABC):
     def __init__(self, agent_id: str | None = None, seed: int | str = 0, **params: Any) -> None:
         self.agent_id = agent_id or self.archetype
         self.params = params
+        self.seed = seed
         self.rng = random.Random(seed)
+
+    def new_hand(self, hand_id: int) -> None:
+        """Start a hand of a simulation with random numbers of its own, so that what happened in earlier hands
+        does not change this one's luck: two versions of a player then meet the same luck in every hand."""
+        self.rng.seed(f"{self.seed}-{hand_id}")
 
     @abstractmethod
     def act(self, observation: Observation) -> Action: ...

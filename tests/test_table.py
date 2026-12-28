@@ -43,7 +43,7 @@ def cards_in(view):
 def test_two_people_and_a_bot_play_and_nobody_sees_hidden_cards(table, tmp_path):
     table.add_bot("station")
     people = dict(table.join(n) for n in ("Ana", "Ben"))  # seat -> token
-    start(table)
+    thread = start(table)
     rng, checked = random.Random(1), 0
     end = time.monotonic() + 60
     while table.hand_id <= 25 and time.monotonic() < end:
@@ -67,6 +67,8 @@ def test_two_people_and_a_bot_play_and_nobody_sees_hidden_cards(table, tmp_path)
         table.wait(table.version, 0.02)
     assert table.hand_id > 25 and checked > 50
     table.close()
+    thread.join(20)  # the last hand may still be finishing
+    assert not thread.is_alive()
     hands = [json.loads(line) for line in open(tmp_path / "hands.jsonl", encoding="utf-8")]
     assert len(hands) >= 25 and not any(h["errors"] for h in hands)
     assert all(sum(p["net"] for p in h["players"].values()) == 0 for h in hands)

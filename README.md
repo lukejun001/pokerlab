@@ -210,6 +210,7 @@ pokerlab/
   analysis/
     statistics.py    per-agent and table stats (mergeable)
     luck.py          unbiased luck adjustment (board cards, own sampling)
+    choices.py       the same for everybody's choices, valued by the stored strategy
     reporting.py     terminal report, CSV/JSON export
   history/
     records.py       HandRecord: one hand, from a file or a simulation
@@ -697,10 +698,21 @@ against the default over 1,200 hands each, and +0.1 +/- 21.6 head-to-head over
 6,000 hands with the current postflop solver, so the default keeps two sizes.
 
 Variance reduction on these runs: luck adjustment cut the GTO strategy's
-interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remains is
-mostly the opponent's own random choices in big pots, which only full AIVAT
-(the opponent's action probabilities) could remove; that is possible for this
-repository's own bots but not for Slumbot or people.
+interval by about 1.2-1.7x (1.4-1.7x in earlier trials). What remained was
+mostly the players' own random choices in big pots.
+
+**Taking out everybody's choices.** The bots here now report the odds each action
+was drawn from (`Action.odds`), so that luck can go too: `luck_adjust: choices`, or
+`--luck-adjust choices` (`analysis/choices.py`, full
+[AIVAT](https://arxiv.org/abs/1612.06915)). An action counts for the value of what
+was done minus the average over what could have been done, which is zero on average.
+The values come from the stored six-handed strategy playing the hand on with all cards
+known. On 700 hands between six stored-strategy bots, the spread of a player's result
+fell from 10.0bb a hand (7.6 with the board's luck removed) to 4.1bb, so about 3.3
+times fewer hands prove the same difference. It does not help against the built-in opponents, which
+play nothing like the stored strategy, or people, whose odds nobody knows. `attack`
+uses it. In simulations every bot also starts each hand with random numbers of its
+own, so two versions on the same deals meet the same luck until they act differently.
 
 One known weakness: opponent ranges
 are updated as if the opponent played the solved strategy, so errors compound

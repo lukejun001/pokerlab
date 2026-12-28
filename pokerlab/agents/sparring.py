@@ -42,6 +42,10 @@ class SparringAgent(ExperimentalAgent):
             return self.quick.decide(observation)
         return super().act(observation)
 
+    def new_hand(self, hand_id: int) -> None:
+        super().new_hand(hand_id)
+        self.quick.new_hand(hand_id)
+
     def observe_hand(self, record: PublicHandRecord) -> None:
         super().observe_hand(record)
         self.quick.observe_hand(record)

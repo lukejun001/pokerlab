@@ -32,7 +32,7 @@ import numpy as np
 
 from pokerlab.agents.heuristics import all_in, check_or_call, opponent_vpip
 from pokerlab.agents.preflop import hand_class, preflop_percentile
-from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
@@ -187,6 +187,10 @@ class GTOStrategy(Strategy):
         self.range_street = Street(obs.street - 1)
         self._taken_over = obs.hand_id
 
+    def new_hand(self, hand_id: int) -> None:
+        super().new_hand(hand_id)
+        self.fallback.new_hand(hand_id)
+
     def observe_hand(self, record) -> None:
         self.fallback.observe_hand(record)
 
@@ -301,7 +305,9 @@ class GTOStrategy(Strategy):
             return None
         k = CLASSES.index(hand_class(obs.hole_cards))
         probs = dict(zip(node.actions, line.solution.strategy(line.node)[:, k].tolist()))
-        label = self._sample(probs)
+        return self._drawn(probs, self._sample(probs), lambda a: self._ring_action(obs, line, node, a))
+
+    def _ring_action(self, obs: Observation, line: RingLine, node, label: str) -> Action:
         if label == "raise":
             amount = node.amounts[node.actions.index(label)]
             if node.raises:  # keep the solved multiple of the bet we face
@@ -343,8 +349,8 @@ class GTOStrategy(Strategy):
             label = self._sample(probs)
             self._note_luck(self._preflop_values(hand_class(obs.hole_cards)), probs, label)
             self.pending = ("pre", self.pf_node, node.actions.index(label))
-            return self._to_action(obs, label, node.amounts[node.actions.index(label)], preflop=True,
-                                   tree_call_level=max(node.bets))
+            return self._drawn(probs, label, lambda a: self._to_action(
+                obs, a, node.amounts[node.actions.index(a)], preflop=True, tree_call_level=max(node.bets)))
         self._enter_street(obs.street, obs.board)
         state = self._street_state(obs.history, len(obs.history), obs)
         spot = self._solve(obs.board, state, to_act=self.post_player[self.me])
@@ -357,7 +363,13 @@ class GTOStrategy(Strategy):
         self.spot, self.spot_node, self.spot_street = spot, 0, obs.street
         self.pending = ("post", spot, 0, label)
         root = spot.tree.nodes[0]
-        return self._to_action(obs, label, root.amounts[root.actions.index(label)], preflop=False)
+        return self._drawn(probs, label, lambda a: self._to_action(
+            obs, a, root.amounts[root.actions.index(a)], preflop=False))
+
+    @staticmethod
+    def _drawn(probs: dict[str, float], label: str, action) -> Action:
+        """The action of the drawn ``label``, with its odds."""
+        return with_odds(action(label), [(action(a), max(0.0, p)) for a, p in probs.items() if p > 0])
 
     def _preflop_values(self, label: str) -> dict[str, float]:
         """Expected chips of each action at the current preflop node for one hand class."""

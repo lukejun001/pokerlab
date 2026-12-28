@@ -46,7 +46,7 @@ def _overrides(args: argparse.Namespace) -> dict:
         "hand_log": True if args.hand_log else None,
         "strict": True if args.strict else None,
         "duplicate": True if args.duplicate else None,
-        "luck_adjust": True if args.luck_adjust else None,
+        "luck_adjust": args.luck_adjust,
     }
     if args.strategy:
         overrides["_strategy"] = args.strategy
@@ -81,8 +81,9 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--strict", action="store_true", help="fail on any agent or engine error")
     p.add_argument("--duplicate", action="store_true",
                    help="play every deal once per seat rotation (much smaller error bars)")
-    p.add_argument("--luck-adjust", action="store_true",
-                   help="also report results with board-card and own-sampling luck removed (no rake)")
+    p.add_argument("--luck-adjust", nargs="?", const=True, choices=["choices"],
+                   help="also report results with board-card and own-sampling luck removed (no rake); with "
+                        "'choices', the luck of everybody's choices (tables of three to six solver bots)")
     p.add_argument("--quiet", action="store_true", help="no progress output")
 
 
@@ -293,7 +294,7 @@ def cmd_attack(args: argparse.Namespace) -> int:
     for attack in attacks:
         config = SimulationConfig(
             name=f"attack_{attack}", hands=args.deals, seed=args.seed, players=args.players, starting_stack_bb=100,
-            rake={"percentage": 0.0, "cap": None}, duplicate=True, luck_adjust=True, chunk_size=args.chunk_size,
+            rake={"percentage": 0.0, "cap": None}, duplicate=True, luck_adjust="choices", chunk_size=args.chunk_size,
             workers=args.workers, chunk_timeout_s=24 * 3600,
             lineup=attack_lineup(args.target, attack, args.attacker, args.players))
         result = run_batch(config, progress=args.progress)

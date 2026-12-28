@@ -42,7 +42,7 @@ from pathlib import Path
 import numpy as np
 
 from pokerlab.agents.heuristics import all_in, bet_pot_fraction, check_or_call, check_or_fold, raise_to
-from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.blueprint import CALL, FOLD, RAISE, Tree
@@ -270,6 +270,11 @@ class BlueprintStrategy(Strategy):
             self.search.preflop_range = self._preflop_range
             self.search.stats = self.stats
 
+    def new_hand(self, hand_id: int) -> None:
+        super().new_hand(hand_id)  # ``fallback`` draws from the same stream
+        if self.search:
+            self.search.new_hand(hand_id)
+
     def observe_hand(self, record) -> None:
         self.fallback.observe_hand(record)
         if self.search:
@@ -366,11 +371,15 @@ class BlueprintStrategy(Strategy):
         probs = plan.strategy[:, board_buckets(())[combo_index(obs.hole_cards)]]
         probs = np.where(probs < self.min_probability, 0, probs)
         k = self.rng.choices(range(len(probs)), weights=probs.tolist())[0]
-        if plan.actions[k] == "fold":
-            return check_or_fold(obs)
-        if plan.actions[k] == "call" or not obs.can(ActionType.RAISE):
-            return check_or_call(obs)
-        return all_in(obs) if plan.actions[k] == "allin" else raise_to(obs, plan.amounts[k] * obs.big_blind)
+
+        def action(k: int) -> Action:
+            if plan.actions[k] == "fold":
+                return check_or_fold(obs)
+            if plan.actions[k] == "call" or not obs.can(ActionType.RAISE):
+                return check_or_call(obs)
+            return all_in(obs) if plan.actions[k] == "allin" else raise_to(obs, plan.amounts[k] * obs.big_blind)
+
+        return with_odds(action(k), [(action(j), float(p)) for j, p in enumerate(probs) if p > 0])
 
     def decide(self, obs: Observation) -> Action:
         if not self._near_solved_depth(obs):
@@ -434,12 +443,17 @@ class BlueprintStrategy(Strategy):
         bucket = board_buckets(obs.board)[combo_index(obs.hole_cards)]
         probs = self.blueprint.strategy(line.node)[bucket]
         probs = np.where(probs < self.min_probability, 0, probs)
-        edge = self.rng.choices(list(self.blueprint.edges(line.node)), weights=probs.tolist())[0]
-        kind = tree.action[edge]
-        if kind == FOLD:
-            return check_or_fold(obs)
-        if kind == CALL or not (obs.can(ActionType.RAISE) or obs.can(ActionType.BET)):
-            return check_or_call(obs)
-        if tree.to[edge] >= self.blueprint.spec["stack"]:
-            return all_in(obs)
-        return bet_pot_fraction(obs, self.blueprint.fraction(line.node, edge))
+        edges = list(self.blueprint.edges(line.node))
+        edge = self.rng.choices(edges, weights=probs.tolist())[0]
+
+        def action(edge: int) -> Action:
+            kind = tree.action[edge]
+            if kind == FOLD:
+                return check_or_fold(obs)
+            if kind == CALL or not (obs.can(ActionType.RAISE) or obs.can(ActionType.BET)):
+                return check_or_call(obs)
+            if tree.to[edge] >= self.blueprint.spec["stack"]:
+                return all_in(obs)
+            return bet_pot_fraction(obs, self.blueprint.fraction(line.node, edge))
+
+        return with_odds(action(edge), [(action(e), float(p)) for e, p in zip(edges, probs) if p > 0])

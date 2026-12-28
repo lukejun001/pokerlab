@@ -23,6 +23,10 @@ class ExperimentalAgent(Agent):
         super().__init__(agent_id, seed, strategy=strategy, strategy_params=strategy_params)
         self.strategy = load_strategy(strategy, seed, **(strategy_params or {}))
 
+    def new_hand(self, hand_id: int) -> None:
+        super().new_hand(hand_id)
+        self.strategy.new_hand(hand_id)
+
     def act(self, observation: Observation) -> Action:
         return self.strategy.decide(observation)
 

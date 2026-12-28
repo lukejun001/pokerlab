@@ -117,7 +117,8 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
         f"Seed:              {cfg.seed}",
     ]
     if cfg.luck_adjust:
-        lines.append("Luck adjustment:   board cards and Hero's own sampling removed (unbiased; see analysis/luck.py)")
+        what = ("everybody's choices" if cfg.luck_adjust == "choices" else "Hero's own sampling")
+        lines.append(f"Luck adjustment:   board cards and {what} removed (unbiased; see analysis/)")
     if cfg.duplicate:
         lines.append(f"Duplicate:         {cfg.hands:,} deals x {cfg.players} seat rotations; "
                      "error bars use per-deal results")
