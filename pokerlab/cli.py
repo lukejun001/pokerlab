@@ -350,6 +350,55 @@ def cmd_table(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pokerth(args: argparse.Namespace) -> int:
+    import secrets
+    import webbrowser
+
+    from pokerlab.agents import create_agent
+    from pokerlab.connectors.pokerth import PokerTHError
+    from pokerlab.connectors.pokerth_host import Host
+    from pokerlab.table.game import BOTS
+    from pokerlab.table.server import open_tunnel
+
+    kinds = [k.strip() for k in args.bots.split(",") if k.strip()]
+    if unknown := [k for k in kinds if k not in BOTS]:
+        raise SystemExit(f"--bots {unknown[0]}: choose from {', '.join(BOTS)}")
+    if not 0 < len(kinds) < args.seats:
+        raise SystemExit(f"a table of {args.seats} takes 1 to {args.seats - 1} bots")
+    bots = {}
+    for kind in kinds:
+        _, base, strategy = BOTS[kind]
+        name = next(n for n in (base, *(f"{base} {k}" for k in range(2, 9))) if n not in bots)
+        bots[name] = lambda name=name, strategy=strategy: create_agent(
+            "Experimental", name, secrets.token_hex(8), {"strategy": strategy})
+    print("Opening the table...", flush=True)
+    host = tunnel = None
+    try:
+        host = Host(bots, seats=args.seats, stack_bb=args.stack_bb, think=args.think, port=args.port,
+                    out=Path(args.out or f"results/pokerth_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"))
+        if args.share:
+            tunnel, address = open_tunnel(host.port)
+            print(f"\n  For friends:  {host.link(address)}")
+        print(f"  For you:      {host.link()}\n\nThe first to join gets the Start button. Press Ctrl+C to close the table.",
+              flush=True)
+        if args.open:
+            webbrowser.open(host.link())
+        while host.open:
+            time.sleep(0.5)
+        print("The PokerTH server or web page stopped.", file=sys.stderr)
+        return 1
+    except (PokerTHError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    except KeyboardInterrupt:
+        print("Table closed.")
+    finally:
+        if host:
+            host.close()
+        if tunnel:
+            tunnel.terminate()
+    return 0
+
+
 def cmd_slumbot(args: argparse.Namespace) -> int:
     import json
 
@@ -478,6 +527,19 @@ def main(argv: list[str] | None = None) -> int:
     tab.add_argument("--open", action=argparse.BooleanOptionalAction, default=True, help="open the browser (default on)")
     tab.add_argument("--out", help="JSON-lines file for finished hands, everyone's cards included (default results/table_<time>.jsonl)")
     tab.set_defaults(func=cmd_table)
+
+    pth = sub.add_parser("pokerth", help="open a private PokerTH table with the bots at it (one-time setup: see README)")
+    pth.add_argument("--bots", default="exploit", metavar="KINDS",
+                     help="comma-separated: exploit (the complete bot), steady (it, ignoring habits), tag, lag, station")
+    pth.add_argument("--seats", type=int, default=6, choices=range(2, 7))
+    pth.add_argument("--stack-bb", type=int, default=100, help="big blinds everyone starts a game with")
+    pth.add_argument("--think", type=int, default=60, choices=range(20, 61), metavar="20-60", help="seconds for a decision")
+    pth.add_argument("--port", type=int, default=8780)
+    pth.add_argument("--share", action="store_true",
+                     help="also open a public address for friends, through a free Cloudflare quick tunnel (needs cloudflared)")
+    pth.add_argument("--open", action=argparse.BooleanOptionalAction, default=True, help="open the browser (default on)")
+    pth.add_argument("--out", help="JSON-lines file for finished hands as the bots saw them (default results/pokerth_<time>.jsonl)")
+    pth.set_defaults(func=cmd_pokerth)
 
     presets = sub.add_parser("presets", help="list ready-made experiment configs")
     presets.set_defaults(func=cmd_presets)

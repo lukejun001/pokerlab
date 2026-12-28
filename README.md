@@ -106,6 +106,53 @@ all hole cards, folded ones too: tell your friends. The results next to the tabl
 come with the luck of the board cards taken out ("Fair"), but a few hundred hands
 still say little.
 
+## Play at a PokerTH table
+
+[PokerTH](https://github.com/pokerth/pokerth) is an open-source poker game with its
+own server and [web page](https://github.com/narmod/pokerth-web-client).
+
+```bash
+.venv/bin/python -m pokerlab pokerth            # you against the complete bot
+.venv/bin/python -m pokerlab pokerth --share    # and a link for friends (needs cloudflared, as above)
+```
+
+starts both on this computer, opens a table with the bot at it, and opens your
+browser: type a name, connect, and press Start Game once everybody is there. The
+first person to join gets that button. A game is a tournament with blinds that stay
+at 50/100: everyone starts with 100 big blinds (`--stack-bb`), whoever runs out is
+out, and Start Game deals the next one. PokerTH holds the seat of a closed browser
+for two minutes; when the last person is gone, a new table opens.
+
+Only this computer can reach the server and the page. The page answers nobody
+who did not open a link with the table's key, and the key changes every time. So
+send friends the printed link, not the one behind PokerTH's "Invite friends".
+
+A bot is an ordinary player here: `connectors/pokerth.py` logs in and is sent what
+any player's program is sent. PokerTH 2.0.6 sends everybody's cards after a
+showdown, folded ones too; the bots look only at winners' and all-in hands, and a
+friend who reads the network traffic could see more. Finished hands go to
+`results/pokerth_<time>.jsonl` as the bots saw them.
+
+Set it up once (Windows with WSL, and [Node](https://nodejs.org) 18 or newer), in
+PowerShell from the project folder. The server is Ubuntu's own package in a small
+Linux system of its own, which cannot see your files, and the page is a pinned
+release; both are unchanged:
+
+```powershell
+New-Item -ItemType Directory -Force external\pokerth\web, external\pokerth\server | Out-Null
+curl.exe -L -o external\pokerth\ubuntu.tar.gz https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-amd64.tar.gz
+wsl.exe --import pokerth external\pokerth\server external\pokerth\ubuntu.tar.gz --version 2
+wsl.exe -d pokerth -u root --exec sh -c "apt-get update && apt-get install -y --no-install-recommends pokerth-server"
+wsl.exe -d pokerth -u root --exec sh -c "useradd -m pokerth; printf '[user]\ndefault=pokerth\n[automount]\nenabled=false\n[interop]\nenabled=false\n' > /etc/wsl.conf"
+wsl.exe --terminate pokerth
+curl.exe -L -o external\pokerth\web.tar.gz https://github.com/narmod/pokerth-web-client/archive/refs/tags/v2.1.12-web.40.tar.gz
+tar -xzf external\pokerth\web.tar.gz -C external\pokerth\web --strip-components=1
+npm install --prefix external\pokerth\web --omit=dev --ignore-scripts
+```
+
+`wsl.exe --unregister pokerth` and deleting `external/pokerth` remove all of it.
+Please keep bots off servers run by other people unless their rules allow them.
+
 ## Layout
 
 ```
@@ -150,6 +197,8 @@ pokerlab/
     blueprint.py     six-handed self-play over whole hands (data/blueprint_*.npz)
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
+    pokerth.py       bots as players at a PokerTH table
+    pokerth_host.py  starts PokerTH's server and web page on this computer (pokerth_gate.cjs guards the page)
   table/
     game.py          a table for people and bots: seats, turns, what each browser may see
     server.py        serves it on this computer, or to friends through a tunnel

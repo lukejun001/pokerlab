@@ -176,8 +176,8 @@ def known(name: str) -> bool:
         return False
 
 
-def share(table: Table, port: int, command: str = "cloudflared", patience: float = 30.0) -> subprocess.Popen:
-    """Open a public address for the table and wait until it works. Returns the running tunnel."""
+def open_tunnel(port: int, command: str = "cloudflared", patience: float = 30.0) -> tuple[subprocess.Popen, str]:
+    """Open a public address for a port of this computer and wait until it works: the running tunnel, and the address."""
     program = shutil.which(command)
     if not program:
         raise RuntimeError("cloudflared is not installed: https://developers.cloudflare.com/cloudflare-one/"
@@ -205,7 +205,13 @@ def share(table: Table, port: int, command: str = "cloudflared", patience: float
     while not (ready := known(found[0].split("//")[1])) and time.monotonic() < end:
         time.sleep(1)
     time.sleep(2 if ready else 0)
+    return tunnel, found[0]
+
+
+def share(table: Table, port: int, command: str = "cloudflared", patience: float = 30.0) -> subprocess.Popen:
+    """Open a public address for the table. Returns the running tunnel."""
+    tunnel, address = open_tunnel(port, command, patience)
     with table.changed:
-        table.invite = f"{found[0]}/#{table.key}"
+        table.invite = f"{address}/#{table.key}"
         table._bump()
     return tunnel

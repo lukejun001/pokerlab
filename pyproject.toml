@@ -28,6 +28,7 @@ include = ["pokerlab*"]
 "pokerlab.agents" = ["data/*.json"]
 "pokerlab" = ["configs/*.yaml"]
 "pokerlab.table" = ["*.html"]
+"pokerlab.connectors" = ["*.cjs"]
 "pokerlab.solver" = ["data/*.json", "data/*.npz"]
 
 [tool.pytest.ini_options]
