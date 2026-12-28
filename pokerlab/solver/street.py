@@ -358,7 +358,8 @@ class StreetSolver:
         o, f = 1 - p, self.flat
         reach_p, reach_o, values = self._reach[p], self._reach[o], self._values_buffer[p]
         reach_p[0], reach_o[0] = self.ranges[p], self.ranges[o]
-        ck.forward(*f.links, p, self._sigma[p], self._sigma[o], reach_p, reach_o)
+        # numba looks up the types of a call that leaves out defaults the slow way: 0.15 ms each time.
+        ck.forward(*f.links, p, self._sigma[p], self._sigma[o], reach_p, reach_o, 0, -1)
         self._terminals(p, reach_o, reach_p, values)
         ck.backward(*f.links, p, self._sigma[p], values, self._regrets[p], self._sums[p], reach_p,
                     *self._schedule(), ck.TRAIN)
@@ -474,7 +475,7 @@ class BulkSolver(StreetSolver):
         own = np.zeros((len(f), len(self.ranges[p])))
         reach = np.zeros((len(f), len(self.ranges[o])))
         own[0], reach[0] = self.ranges[p], self.ranges[o]
-        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach)
+        ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, 0, -1)
         reach[:] = 0  # only the subtree matters: the opponent arrives at ``node_id`` with ``reach_o``
         reach[node_id] = reach_o
         ck.forward(*f.links, p, sigma[p], sigma[o], own, reach, node_id, f.end(node_id))
