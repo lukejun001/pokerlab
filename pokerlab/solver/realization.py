@@ -15,11 +15,12 @@ preflop line instead:
 
 The fixed point is self-consistent with the strategy's own postflop model.
 With ``--flop-model`` the flop solves use the learned leaf values
-(``solver.leafmodel``), so the factors include turn and river play; otherwise
-they reflect flop play only. Results go to ``data/preflop_realization.json``; ``GTOStrategy`` uses
+(``solver.leafmodel``), so the factors include turn and river play; with ``--deep-flops``
+the turn and river are played out (``solver.deepflop``); otherwise they reflect flop play
+only. Results go to ``data/preflop_realization.json``; ``GTOStrategy`` uses
 them when the stack depth is listed. Rebuild with::
 
-    python -m pokerlab.solver.realization --stacks 20 30 45 70 100 150 200 300 --classes-only --flop-model
+    python -m pokerlab.solver.realization --stacks 100 200 --classes-only --deep-flops --flops 32
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from pokerlab.solver.postflop import solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, REALIZATION_PATH, PreflopSolution,
                                      leaf_paths, leaf_signature, solve_preflop)
 from pokerlab.solver.ranges import expand_classes
-from pokerlab.solver.street import Sizing
+from pokerlab.solver.street import Sizing, build_street
 
 
 def measure(solution: PreflopSolution, flops: int = 16, iterations: int = 80, samples: int = 30,
@@ -88,8 +89,10 @@ def consistent_realization(stack_bb: float, rounds: int = 3, flops: int = 16, pr
 
 def measure_ranges(oop: np.ndarray, ip: np.ndarray, pot: float, behind: float, big_blind: float, rng: random.Random,
                    flops: int = 16, iterations: int = 80, samples: int = 30, postflop: Sizing = Sizing(),
-                   leaf_model=None) -> dict[str, np.ndarray]:
-    """Each class's flop-solved realization (pot share / equity share) when these class ranges see a flop."""
+                   leaf_model=None, deep: tuple[int, int, int] | None = None) -> dict[str, np.ndarray]:
+    """Each class's flop-solved realization (pot share / equity share) when these class ranges see a flop.
+
+    ``deep``: play the turn and river out, on ``(turn cards, rivers for each, iterations)``."""
     from pokerlab.solver.ranges import combo_classes
 
     class_of = np.array([CLASSES.index(c) for c in combo_classes()])
@@ -99,14 +102,23 @@ def measure_ranges(oop: np.ndarray, ip: np.ndarray, pot: float, behind: float, b
     unit = 100.0 / big_blind
     for _ in range(flops):
         board = tuple(rng.sample(range(52), 3))
-        spot = solve_spot(board, ranges, pot * unit, (0.0, 0.0), (behind * unit, behind * unit), 0, postflop, 100.0,
-                          iterations=iterations, samples=samples, min_weight=1e-3, leaf_model=leaf_model)
+        stacks = (behind * unit, behind * unit)
+        spot = solve_spot(board, ranges, pot * unit, (0.0, 0.0), stacks, 0, postflop, 100.0,
+                          iterations=deep[2] if deep else iterations, samples=samples,
+                          min_weight=0.005 if deep else 1e-3, leaf_model=leaf_model, deep=deep[:2] if deep else None)
         sv = spot.solver
+        if deep:  # equity on the same turns and rivers, so that the luck of the sample cancels
+            from pokerlab.solver.deepflop import DeepFlopSolver
+
+            quiet = Sizing(bets=(), raises=(), all_in=False)
+            down = DeepFlopSolver(build_street(pot * unit, (0.0, 0.0), stacks, 0, quiet, 100.0), sv.ranges, sv.payoffs,
+                                  spot.combos, board, stacks, *deep[:2], turn_sizing=quiet, river_sizing=quiet)
         for p in (0, 1):
             reach_o, own = sv.ranges[1 - p], sv.ranges[p]
             classes = class_of[spot.combos[p]]
             np.add.at(ev[p], classes, own * sv._values(0, p, reach_o, False) / (pot * unit))
-            np.add.at(eq[p], classes, own * sv.payoffs.equity(p, reach_o))
+            np.add.at(eq[p], classes, own * (down._values(0, p, reach_o, False) / (pot * unit) if deep
+                                             else sv.payoffs.equity(p, reach_o)))
             np.add.at(mass[p], classes, own * sv.payoffs.mass(p, reach_o))
     with np.errstate(invalid="ignore", divide="ignore"):
         ratio = np.where(eq > 0, ev / eq, np.nan)  # same boards on both sides, so board luck cancels
@@ -128,7 +140,8 @@ def move_factors(model: dict, m: dict, reach_oop: np.ndarray, reach_ip: np.ndarr
 
 
 def measure_classes(solution: PreflopSolution, flops: int = 16, iterations: int = 80, samples: int = 30,
-                    seed: int = 0, postflop: Sizing = Sizing(), leaf_model=None) -> dict[str, dict[str, np.ndarray]]:
+                    seed: int = 0, postflop: Sizing = Sizing(), leaf_model=None,
+                    deep: tuple[int, int, int] | None = None) -> dict[str, dict[str, np.ndarray]]:
     """Per heads-up preflop line, ``measure_ranges`` by seat (``sb``/``bb``)."""
     tree = solution.tree
     out = {}
@@ -140,7 +153,7 @@ def measure_classes(solution: PreflopSolution, flops: int = 16, iterations: int 
         line = leaf_signature(tree, path)
         m = measure_ranges(bb, sb, sum(leaf.bets), solution.stack - max(leaf.bets), solution.big_blind,
                            random.Random(f"realization-classes-{seed}-{line}"), flops, iterations, samples, postflop,
-                           leaf_model)
+                           leaf_model, deep)
         out[line] = {"sb": m["ip"], "sb_weight": m["ip_weight"], "bb": m["oop"], "bb_weight": m["oop_weight"]}
     return out
 
@@ -162,7 +175,7 @@ def model_shares(sb: np.ndarray, bb: np.ndarray, reach_sb: np.ndarray, reach_bb:
 
 def consistent_class_realization(stack_bb: float, rounds: int = 4, flops: int = 16, preflop_iterations: int = 1500,
                                  step: float = 0.6, min_weight: float = 0.02, clip: tuple[float, float] = (0.2, 3.0),
-                                 log=print, leaf_model=None) -> dict:
+                                 log=print, leaf_model=None, deep: tuple[int, int, int] | None = None) -> dict:
     """Calibrate per-class factors so every class's leaf share matches its flop-solved share.
 
     Factors start at 1 (small blind) and 0.9 (big blind) and move multiplicatively,
@@ -174,7 +187,7 @@ def consistent_class_realization(stack_bb: float, rounds: int = 4, flops: int = 
     for k in range(rounds):
         started = time.time()
         solution = solve_preflop(stack_bb, iterations=preflop_iterations, lines=models or None)
-        measured = measure_classes(solution, flops=flops, seed=k, leaf_model=leaf_model)
+        measured = measure_classes(solution, flops=flops, seed=k, leaf_model=leaf_model, deep=deep)
         errors = []
         for line, m in measured.items():
             path = next(p for _, p in leaf_paths(solution.tree) if leaf_signature(solution.tree, p) == line)
@@ -202,7 +215,8 @@ def _calibrate(job) -> tuple[float, dict]:
     model = default_model() if args.flop_model else None
     log = lambda text: print(text, flush=True)
     entry = {} if args.classes_only else consistent_realization(stack, args.rounds, args.flops, log=log)
-    entry.update(consistent_class_realization(stack, args.class_rounds, args.flops, log=log, leaf_model=model))
+    entry.update(consistent_class_realization(stack, args.class_rounds, args.flops, log=log, leaf_model=model,
+                                              deep=(12, 2, 60) if args.deep_flops else None))
     return stack, entry
 
 
@@ -216,6 +230,7 @@ def main() -> None:
     parser.add_argument("--class-rounds", type=int, default=4)
     parser.add_argument("--classes-only", action="store_true", help="skip the per-line factors")
     parser.add_argument("--flop-model", action="store_true", help="value flop leaves with the learned model")
+    parser.add_argument("--deep-flops", action="store_true", help="play the turn and river out (slower, more accurate)")
     parser.add_argument("--workers", type=int, default=8, help="stack depths measured at the same time")
     parser.add_argument("--out", type=Path, default=REALIZATION_PATH)
     args = parser.parse_args()

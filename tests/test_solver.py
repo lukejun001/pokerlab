@@ -341,6 +341,16 @@ def test_flop_solve_with_a_leaf_model_splits_the_pot_and_converges():
     assert abs(solver.expected_values()[0] - plain.expected_values()[0]) > 0.5
 
 
+def test_realization_with_flops_played_out():
+    from pokerlab.solver.realization import measure_ranges
+    import random
+
+    everyone = np.ones(169)
+    m = measure_ranges(everyone, everyone, 6.0, 97.0, 1.0, random.Random(3), flops=2, deep=(4, 1, 12))
+    oop, ip = (np.average(np.nan_to_num(m[k], nan=1.0), weights=m[k + "_weight"]) for k in ("oop", "ip"))
+    assert 0.6 < oop < ip < 1.6  # acting last is worth something
+
+
 def test_realization_interpolates_between_measured_depths():
     from pokerlab.solver.preflop import measured_realization
 

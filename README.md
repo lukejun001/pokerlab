@@ -88,7 +88,7 @@ opens a table in your browser with the complete bot (`exploit`) in one seat and
 room for five more people or bots. It is a cash game for play money: blinds
 50/100, and everyone starts each hand with at least 100 big blinds. The page adds
 and removes bots, among them simple ones and one that does not adjust to you.
-Against one player the bot usually decides within a second or two; in pots with
+Against one player the bot usually decides within a few seconds; in pots with
 three or four players it can take 5 to 20 seconds.
 
 To invite people, install
@@ -186,6 +186,7 @@ pokerlab/
     street.py        one street of heads-up betting, solved range vs range (discounted CFR)
     compiled.py      the solver's inner loops (numba)
     lookahead.py     the turn solved together with the river
+    deepflop.py      the flop solved together with a sample of turns and rivers
     leafmodel.py     learned value of flop leaves (data/flop_leaf_model.npz)
     postflop.py      card-exact payoffs and solve_spot
     multiway.py      one street with two to six players, side pots included
@@ -406,7 +407,8 @@ is the yardstick throughout.
 |---|---|---|
 | CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
 | River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
-| Flop spots | **approximate**: the street is solved exactly, its end is valued by a small network (`solver/leafmodel.py`, **default**; `flop_model=false` restores raw equity) trained on 8,000 solved turn-and-river spots | on held-out spots it explains 39% of the squared error that raw equity leaves (RMSE 0.32 to 0.25 of the pot), with almost no bias by hand group. Exploitability is exact for the simplified game only |
+| Flop spots (`solver/deepflop.py`, **default**: `deep_flop=[16,2,60]`) | **approximate**: the whole hand is solved from the flop on, for 16 of the 49 turn cards, 2 rivers for each, in 60 rounds; one bet size on the turn and river | if it may only check after the flop, it equals exact equity. See "How good is the flop play?" below |
+| Quick flop spots (`deep_flop=null`: the default before) | **approximate**: the street is solved exactly, its end is valued by a small network (`solver/leafmodel.py`; `flop_model=false` restores raw equity) trained on 8,000 solved turn-and-river spots | on held-out spots it explains 39% of the squared error that raw equity leaves (RMSE 0.32 to 0.25 of the pot), with almost no bias by hand group. Exploitability is exact for the simplified game only |
 | Turn spots (`solver/lookahead.py`, **default**; `turn_lookahead=false` restores equity leaves) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations). Together with the flop model: **+35 +/- 16 bb/100** over the previous default (14,000 duplicate hands in two matches on fresh deals). Apart, over 4,000 hands each: +15 +/- 27 for the lookahead, +14 +/- 29 for the flop model |
 | Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
@@ -467,8 +469,9 @@ compiles them, then they are cached). With full preflop ranges and 100
 iterations a solve takes about 0.6 s on the flop and on the turn and 0.1 s on
 the river with equity leaves (one core; real ranges are narrower). The two
 defaults cost more: the flop model makes a flop solve three to four times
-slower, and the turn with its river takes 4 to 5 s at full ranges. Use
-`gto?turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
+slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 2 to 8 s;
+`table` and `pokerth` share it out over up to four cores, which about halves that. Use
+`gto?deep_flop=null&turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
 are solved once per process and cached.
 
 **Benchmark results** (`results/bench_long.json`), measured before the flop model, the

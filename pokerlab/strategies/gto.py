@@ -109,6 +109,7 @@ class GTOStrategy(Strategy):
         river_cards: int | None = None,
         measured_preflop: bool = True,
         lookahead_iterations: int = 100,
+        river_iterations: int = 300,
         flop_model: bool = True,
         multiway_pots: bool = False,
         ring: bool = False,
@@ -129,6 +130,7 @@ class GTOStrategy(Strategy):
         self.turn_lookahead = turn_lookahead
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
+        self.river_iterations = river_iterations  # cheap: 0.2 s, and under 0.1% of the pot from settled
         # Without ``deep_flop``: flop leaves valued by the learned model (solver.leafmodel) instead of equity.
         self.leaf_model = default_model() if flop_model else None
         if flop_model and self.leaf_model is None:
@@ -618,7 +620,8 @@ class GTOStrategy(Strategy):
                sizing: Sizing | None = None) -> SpotSolution:
         turn = self.turn_lookahead and len(board) == 4
         flop = self.deep_flop if len(board) == 3 else None
-        iterations = flop[2] if flop else self.lookahead_iterations if turn else self.postflop_iterations
+        iterations = (flop[2] if flop else self.lookahead_iterations if turn
+                      else self.river_iterations if len(board) == 5 else self.postflop_iterations)
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
