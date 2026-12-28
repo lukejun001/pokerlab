@@ -427,7 +427,7 @@ is the yardstick throughout.
 | Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 45, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | Pots with three or four players (`solver/multiway.py`, **default** in `exploit`; `multiway=0` turns it off, 2 starts on the turn, 3 on the river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. It beats the stored blueprint in these pots; see the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | opponent sizes outside the tree are mapped with the pseudo-harmonic rule; fallbacks and off-tree actions are counted in `strategy.stats` |
-| `ExploitStrategy` | GTO plus node-locks where the opponent's observed preflop and postflop frequencies differ from balanced ones, counted from 40 balanced decisions on and capped at a weight of 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data, or against a balanced player, it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `ExploitStrategy` | GTO plus node-locks for opponents whose observed frequencies show that they are not balanced, with a weight of at most 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data, or against a balanced player, it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -559,26 +559,43 @@ against the equity estimate at the end of the flop and turn), and in this
 version it plays the strategy's own preflop.
 
 **Reading opponents without giving anything away.** The bot counts how often each
-opponent folds to a bet, raises it, and bets when nobody has. It used to assume that these are
-always the weakest and the strongest hands. Measured in the near-exact flop game above
-(three flops, both seats, a long history; % of the pot compared with not reading at all),
-that was expensive against good players:
+opponent folds to a bet, raises it, and bets when nobody has. It used to take everybody for a
+simple player, whose weakest hands fold and whose strongest raise. In the near-exact flop
+game above (four flops, both seats, a long history; % of the pot compared with not reading at
+all) that was expensive against good players:
 
 | the opponent is | old: gains | new: gains | old: a perfect opponent could take | new |
 |---|---|---|---|---|
-| balanced | **-11** | 0 | 31 | 1.5 (as without reading) |
-| a calling station | +15 to +103 | +13 to +91 | 25 | 19 |
-| somebody who folds a lot | -2 to +31 | +4 to +6 | 25 | 7 |
-| aggressive | -12 to +69 | -3 to +43 | 27 | 11 |
+| balanced | **-10** | 0 | 30 | 1.6 (as without reading) |
+| a calling station | +16 to +88 | +12 to +81 | 23 | 20 |
+| somebody who folds a lot | -1 to +27 | +3 to +9 | 23 | 8 |
+| very aggressive | -10 to +60 | -5 to +47 | 26 | 15 |
 
 The first number of a range is for a player with these frequencies who still picks sensible
-hands, the second for one who does go strictly by hand strength. Now only the distance from
-balanced frequencies counts (Pluribus, the professionals it played and the stored
-strategy agree on those within a few points). The solved strategy of the opponent is moved by that distance,
-and the simple picture is mixed in only as far as the player is unusual
-(`strategies/exploit.py`). After 60 decisions of each kind it already gains 12 to 55 from a
-calling station. The same goes for ranges before the flop: only an unusually loose or tight
-player moves them.
+hands, the second for one who does go strictly by hand strength. Now the record decides
+between two explanations: the player is balanced, or unusual in some direction
+(`strategies/exploit.py`). Ten bets without a fold are 73% proof; somebody who folds as often as
+balanced players do is never taken for unusual, however long the record. "Balanced" is
+what Pluribus, the professionals it played and the stored strategy do; they agree within
+a few points. Only an unusual player is modeled: slightly unusual ones as the solved strategy
+moved by their distance from normal, extreme ones as simple players. Ranges before the flop
+follow the same rule.
+
+It has to beat weak players as well as before. Heads-up against four built-in opponents,
+100bb, 100-hand sessions, 4,000 hands for each version on the same deals, luck-adjusted, with
+quicker solves than usual (bb/100):
+
+| opponent | no reading | old | new |
+|---|---|---|---|
+| CallingStation | -24 | +221 | +183 |
+| Maniac | +34 | +156 | +243 |
+| Nit | +42 | +63 | +59 |
+| TAG | +22 | +31 | +35 |
+| all | +18 | +118 (+100 +/- 57 over no reading) | **+130 (+112 +/- 59)** |
+
+This was the fourth version tried. The first three learned too slowly or were stopped early on
+part of these deals; the rule, to beat no reading and keep two thirds of the old gain, was fixed
+before the first.
 
 **How far to trust the opponent model.** Measured before that change, with LBR's
 shadow copy fixed (1,600 hands each, luck-adjusted, bb/100). "Seeded" starts
@@ -658,8 +675,20 @@ with the 402-million-deal blueprint, in 100-hand sessions:
 So `exploit` now plays this way with three to six players. The lead over the
 built-in opponents is within the noise. The fitted bots copy how often those
 players bet, call, raise and fold, not how they think, so the last row is not a
-result against professionals. The matches had six players at 100bb: three to
-five players are untested. `EquityStrategy` stays the default
+result against professionals. The matches had six players at 100bb.
+
+**Three to five players.** The same test at smaller tables, with the version of 24 December
+2026 (before live solving of pots with three or four players and of flops with the rest
+of the hand), 100bb, no rake, 12,000 hands for each match:
+
+| players | `exploit` minus `EquityStrategy`, at one table | against built-in opponents: `EquityStrategy` | `exploit` | difference |
+|---|---|---|---|---|
+| 3 | **+67.7 +/- 29.7** | +26.7 +/- 12.9 | +131.6 +/- 33.8 | **+104.9 +/- 32.5** |
+| 4 | **+64.8 +/- 23.7** | +54.1 +/- 22.3 | +82.4 +/- 33.5 | +28.3 +/- 40.1 |
+| 5 | **+39.8 +/- 17.2** | +52.8 +/- 23.3 | +99.2 +/- 28.8 | **+46.4 +/- 30.4** |
+
+It wins clearly at one table at every size. With four players the lead against the built-in
+opponents is within the noise. `EquityStrategy` stays the default
 of `simulate`, because `exploit` takes about a second of one core per hand, and
 longer since it solves bigger pots live (next).
 

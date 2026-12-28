@@ -157,6 +157,23 @@ def test_a_balanced_player_is_not_exploited():
     assert all(weight < 0.1 for weight, _ in few.solver.locks.values())
 
 
+def test_the_record_decides_between_a_balanced_and_an_unusual_player():
+    from pokerlab.strategies.exploit import GRID, belief
+
+    assert belief([(0, 0, 0.4)])[0] == 0
+    for n in (5, 50, 500):  # as often as balanced players
+        assert belief([(0.4 * n, n, 0.4)])[0] == 0
+    sure = [belief([(0, n, 0.4)])[0] for n in (2, 5, 10, 20)]  # never does it
+    assert sure == sorted(sure) and sure[0] < 0.1 and sure[2] > 0.6 and sure[3] > 0.95
+    both = belief([(0, 5, 0.4), (0, 5, 0.5)])[0]  # streets add up
+    assert both > belief([(0, 5, 0.5)])[0]
+    sure, chances = belief([(150, 1000, 0.4)])
+    assert sure > 0.99 and chances.sum() == pytest.approx(1)
+    assert float(chances @ GRID) == pytest.approx(np.log(0.15 / 0.85) - np.log(0.4 / 0.6), abs=0.05)
+    rng = np.random.default_rng(1)  # balanced players are seldom taken for unusual ones
+    assert np.mean([belief([(rng.binomial(20, 0.4), 20, 0.4)])[0] for _ in range(500)]) < 0.06
+
+
 def test_players_who_never_fold_are_not_bluffed():
     station, plain = reading(0.15, 0.02, 0.1)
     facing = next(i for i, n in enumerate(plain.tree.nodes) if n.kind == "decision" and n.player == 1 and "fold" in n.actions)
@@ -180,8 +197,9 @@ def test_ranges_lean_only_toward_unusually_loose_or_tight_players():
         stats = {1: PlayerPublicStats(hands=hands, vpip_hands=round(played * hands))}
         return ExploitStrategy(0).range_lean(SimpleNamespace(player_stats=stats, num_players=6), 1)
 
-    assert lean(0.26) < 0.001 and lean(0.29) < 0.05
-    assert lean(0.55) == pytest.approx(0.5) and lean(0.08) == pytest.approx(0.5) and lean(0.55, hands=3) < 0.05
+    assert lean(0.26) == 0 and lean(0.29) < 0.01
+    assert lean(0.55) == pytest.approx(0.5, abs=0.01) and lean(0.08) == pytest.approx(0.5, abs=0.01)
+    assert lean(0.55, hands=3) < 0.05
 
 
 def test_preflop_exploitation_opens_wider_against_a_folding_big_blind():
