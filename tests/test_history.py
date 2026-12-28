@@ -163,7 +163,7 @@ def test_fit_moves_agents_toward_targets():
                               lineup=[{"type": "Nit"}, {"type": "LAG"}, {"type": "CallingStation"}])
     profiles = run_batch(source, progress=False).profiles
     fit = fit_table(profiles, ["Nit", "LAG", "CallingStation"], hands=800, iterations=4, workers=1)
-    assert min(fit.history[1:-1]) < fit.history[0]  # it keeps its best step, and that reduced the error
+    assert min(fit.history[1:-1]) < fit.history[0]  # a step reduced the error; so few hands are noisy
     vpip = {n: fit.achieved[n].rates()["vpip"] for n in fit.players}
     assert vpip["Nit"] < vpip["LAG"] < vpip["CallingStation"]
     config = table_config(fit)
