@@ -139,6 +139,9 @@ class MultiwayPlay:
 
     def solve(self, obs: Observation, street: int) -> tuple[MultiwaySolver, list[int]]:
         ranges, seats, paid = self.ranges(obs, street), self._players(obs, street), self._paid(obs, street)
+        # The hand we hold is solved however unlikely it is; the solver leaves out hands below half of this.
+        mine, held = ranges[obs.seat], combo_index(obs.hole_cards)
+        mine[held] = max(mine[held], FLOOR * mine.max())
         whole = self._whole(obs)
         path = self._path(obs, street, seats, paid)
         first = path[0][0] if path else seats.index(obs.seat)

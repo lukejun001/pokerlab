@@ -12,7 +12,7 @@ from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, build_tree
 from pokerlab.solver.postflop import solve_spot
-from pokerlab.solver.ranges import COMBO_INDEX, COMBOS, _strengths, card_mask
+from pokerlab.solver.ranges import COMBOS, COMBO_INDEX, _strengths, card_mask, combo_index
 from pokerlab.solver.street import Sizing
 
 RIVER = (0, 17, 30, 43, 48)
@@ -128,6 +128,16 @@ def test_the_bot_solves_multiway_pots_at_the_table(street):
     hero = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint", "strategy_params": {
         "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False, "deep_flop": None}}})
     hero.strategy.live.iterations = 4
+    live, solve = hero.strategy.live, hero.strategy.live.solve
+
+    def with_a_hand_we_never_have(obs, street):
+        held = combo_index(obs.hole_cards)
+        live.ranges(obs, street)[obs.seat][held] = 0
+        solver, seats = solve(obs, street)
+        assert held in solver.combos[seats.index(obs.seat)]  # it is solved all the same
+        return solver, seats
+
+    live.solve = with_a_hand_we_never_have
     agents = {0: hero, **{k: create_agent("CallingStation", f"v{k}", k) for k in range(1, 6)}}
     rng = random.Random(8)
     for hand in range(60):

@@ -46,7 +46,7 @@ from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
 BETS = ("bet", "raise")
-DEEP_WEIGHT = 0.02  # deep flop solves leave out hands this unlikely (next to the likeliest)
+LIKELY = 0.02  # solves over several streets leave out hands less likely than this, next to the likeliest
 TREE_BB = 100  # chips per big blind inside preflop trees
 _PREFLOP_CACHE: dict[tuple, PreflopSolution] = {}
 
@@ -108,7 +108,7 @@ class GTOStrategy(Strategy):
         turn_lookahead: bool = True,
         river_cards: int | None = None,
         measured_preflop: bool = True,
-        lookahead_iterations: int = 50,
+        lookahead_iterations: int = 100,
         flop_model: bool = True,
         multiway_pots: bool = False,
         ring: bool = False,
@@ -151,6 +151,7 @@ class GTOStrategy(Strategy):
         self._hand_id: int | None = None
         self._correction = 0.0
         self._taken_over: int | None = None  # a hand handed to us after the flop (see ``take_over``)
+        self._own: int | None = None  # our hand (combo index) while we decide
         self._shadow = False  # True when following another player's hand (see ``track``)
 
     # --- entry points ----------------------------------------------------------
@@ -359,7 +360,11 @@ class GTOStrategy(Strategy):
                 obs, a, node.amounts[node.actions.index(a)], preflop=True, tree_call_level=max(node.bets)))
         self._enter_street(obs.street, obs.board)
         state = self._street_state(obs.history, len(obs.history), obs)
-        spot = self._solve(obs.board, state, to_act=self.post_player[self.me])
+        self._own = combo_index(obs.hole_cards)
+        try:
+            spot = self._solve(obs.board, state, to_act=self.post_player[self.me])
+        finally:
+            self._own = None
         self.stats["solves"] += 1
         probs = spot.strategy(0, combo_index(obs.hole_cards))
         label = self._sample(probs)
@@ -611,20 +616,18 @@ class GTOStrategy(Strategy):
 
     def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None,
                sizing: Sizing | None = None) -> SpotSolution:
-        deep = self.turn_lookahead and len(board) == 4
-        if self.deep_flop and len(board) == 3:
-            turns, rivers, iterations = self.deep_flop
-            return solve_spot(
-                tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
-                sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
-                iterations=iterations, samples=100, min_weight=max(self.min_weight, DEEP_WEIGHT),
-                locks=locks if locks is not None else self._locks(to_act), deep=(turns, rivers))
+        turn = self.turn_lookahead and len(board) == 4
+        flop = self.deep_flop if len(board) == 3 else None
+        iterations = flop[2] if flop else self.lookahead_iterations if turn else self.postflop_iterations
         return solve_spot(
             tuple(board), (self.ranges[0], self.ranges[1]), state["pot"], state["bets"], state["behind"], to_act,
             sizing or self.sizing, self.big_blind, state["acted"], state["raises"], state["last_raise"],
-            iterations=self.lookahead_iterations if deep else self.postflop_iterations, samples=self.flop_samples, min_weight=self.min_weight,
+            iterations=iterations, samples=100 if flop else self.flop_samples,
+            min_weight=max(self.min_weight, LIKELY) if flop or turn else self.min_weight,
             locks=locks if locks is not None else self._locks(to_act),
-            lookahead=deep, river_cards=self.river_cards, leaf_model=self.leaf_model,
+            lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
+            keep=(to_act, self._own) if self._own is not None and to_act == self.post_player[self.me] else None,
+            others=bool(flop or turn),
         )
 
     def _locks(self, to_act: int):

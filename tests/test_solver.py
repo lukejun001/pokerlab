@@ -90,7 +90,7 @@ from pokerlab.engine.cards import parse_cards
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.postflop import ComboPayoffs, solve_spot
 from pokerlab.solver.preflop import CLASSES, PUSH_FOLD_SIZING, solve_preflop
-from pokerlab.solver.ranges import NUM_COMBOS, card_mask, equity_matrices
+from pokerlab.solver.ranges import NUM_COMBOS, card_mask, combo_index, equity_matrices
 from pokerlab.solver.street import LEAF, MatrixPayoffs, Sizing, StreetSolver, build_street
 
 COMBO_COUNTS = np.array([6 if len(c) == 2 else 4 if c[2] == "s" else 12 for c in CLASSES])
@@ -429,11 +429,25 @@ def test_sampled_turns_look_like_the_deck():
     assert len(turn_sample(board, 60)) == 49
 
 
+def test_the_hand_we_hold_is_always_solved():
+    board = tuple(parse_cards("Kd8h4c2s9s"))
+    nuts, air = combo_index(parse_cards("KsKh")), combo_index(parse_cards("7h6d"))
+    rng = np.random.default_rng(0)
+    ours = np.where(rng.random(NUM_COMBOS) < 0.1, 1.0, 0.0) * card_mask(board)
+    ours[[nuts, air]] = 0.001, 0
+    args = (board, (ours, ours + 0.5 * card_mask(board)), 600.0, (0.0, 300.0), (2700.0, 2400.0), 0, Sizing(), 100.0)
+    for hand in (nuts, air):
+        kept = solve_spot(*args, iterations=60, min_weight=0.02, keep=(0, hand))
+        assert hand in kept.combos[0]
+        assert kept.strategy(0, hand)["fold"] == pytest.approx(float(hand == air), abs=0.1)
+        assert hand not in solve_spot(*args, iterations=1, min_weight=0.02).combos[0]
+
+
 def test_solve_spot_can_play_flops_out():
     board = tuple(parse_cards("Kd8h4c"))
     ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.06, 1.0, 0.004) for s in (1, 2))
     spot = solve_spot(board, ranges, 600.0, (0.0, 0.0), (2700.0, 2700.0), 0, Sizing(max_raises=2), 100.0, iterations=10,
-                      min_weight=0.02, deep=(6, 2))
+                      min_weight=0.02, deep=(6, 2), others=True)
     assert max(len(c) for c in spot.combos) < 120  # the unlikely hands are left out of the solve ...
     full = spot.full_strategy(0)
     rare = np.setdiff1d(np.flatnonzero(card_mask(board)), spot.combos[0])

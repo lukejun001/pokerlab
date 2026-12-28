@@ -148,7 +148,8 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                big_blind: float, acted: tuple[bool, bool] = (False, False), raises: int = 0,
                last_raise: float | None = None, iterations: int = 150, samples: int = 60,
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
-               river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None) -> SpotSolution:
+               river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
+               keep: tuple[int, int] | None = None, others: bool = False) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``ranges`` are 1326-vectors of reach weights; combos touching the board or
@@ -158,13 +159,21 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     samples that many river cards instead of all of them. ``leaf_model`` (flop
     only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves. ``deep`` (flop only)
     plays the hand out instead (``solver.deepflop``) on ``(turn cards, rivers for each)``.
+
+    ``keep`` names a player and a combo that stays however unlikely it is: the hand that is really held.
+    ``others``: the hands left out play like the average of their range (``SpotSolution.others``).
     """
     live = card_mask(board)
-    combos = []
-    for r in ranges:
-        r = np.asarray(r, float) * live
+    combos, ranges = [], [np.asarray(r, float) * live for r in ranges]
+    if keep and live[keep[1]]:
+        r = ranges[keep[0]]
+        r[keep[1]] = max(r[keep[1]], 1e-4 * r.max())
+    for p, r in enumerate(ranges):
         top = r.max() if r.size else 0.0
-        combos.append(np.flatnonzero(r > top * min_weight) if top > 0 else np.flatnonzero(live))
+        used = r > top * min_weight if top > 0 else live.copy()
+        if keep and keep[0] == p:
+            used[keep[1]] |= live[keep[1]]
+        combos.append(np.flatnonzero(used))
     tree = build_street(pot, bets, behind, to_act, sizing, big_blind, acted, raises, last_raise)
     payoffs = ComboPayoffs(combos[0], combos[1], board, samples)
     reach = (np.asarray(ranges[0], float)[combos[0]], np.asarray(ranges[1], float)[combos[1]])
@@ -190,4 +199,4 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         solver.locks.update(locks(solver, combos) if callable(locks) else locks)
     solver.iterate(iterations)
     return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]),
-                        bool(deep) and len(board) == 3)
+                        others)
