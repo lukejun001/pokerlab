@@ -448,7 +448,9 @@ document the baseline; per hand it correlates only about 0.5 with our
 winnings and is no less noisy, which fits "what Slumbot would have won with
 our cards" better than a variance-reduced score of ours, so winnings minus
 baseline is the comparison to use (earlier versions of this README read the
-baseline the other way).
+baseline the other way). Slumbot also shows its cards after every hand, so `slumbot`
+now takes out the luck of the deal, of the board and of our own choices as well
+(`without luck`), which `--out` saves hand by hand.
 
 **Variants and opponents.** Any strategy name takes parameters as
 `name?key=value&...`, e.g. `gto?turn_lookahead=false` or

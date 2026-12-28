@@ -16,6 +16,11 @@ the big blind (first to act after the flop).
 ``Observation`` and asks a pokerlab ``Agent`` for the action, so any strategy
 can be benchmarked against an opponent outside this repository. No account is
 used.
+
+When a hand is over Slumbot sends its own cards as well, folded or not. So the
+luck of the deal, of the board and of our own choices can be taken out of every
+result (``analysis.choices``); only the luck of Slumbot's choices stays, because
+it does not say what else it might have done.
 """
 
 from __future__ import annotations
@@ -24,9 +29,10 @@ import json
 import math
 import time
 import urllib.request
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 from pokerlab.engine.actions import Action, ActionType, validate
 from pokerlab.engine.cards import card_id
@@ -42,7 +48,7 @@ Transport = Callable[[str, dict], dict]
 def http_transport(path: str, body: dict, timeout: float = 30.0) -> dict:
     request = urllib.request.Request(
         HOST + path, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "User-Agent": "pokerlab-benchmark"},
+        headers={"Content-Type": "application/json", "User-Agent": "python-client"},
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode())
@@ -170,6 +176,26 @@ class HandOutcome:
     baseline: float | None  # Slumbot's variance-reduced score, when it sends one
     action: str
     position: int
+    cards: tuple[tuple[int, ...], ...] = ()  # ours, Slumbot's (if it sent them) and the board
+    odds: tuple = ()  # what our actions were drawn from: (index in the hand, ((action, probability), ...))
+    luck: tuple[float, ...] | None = None  # chips: hole cards, flop, turn, river, our choices
+
+
+def hand_luck(outcome: HandOutcome, hand_id: int) -> tuple[float, ...] | None:
+    """Our luck in one hand, by where it came from; None if Slumbot did not show its cards."""
+    from pokerlab.analysis.choices import deal_luck, luck_terms
+
+    ours, theirs, board = outcome.cards
+    if not theirs:
+        return None
+    me, history = outcome.position, tuple(parse_action(outcome.action).history)
+    result = SimpleNamespace(
+        hand_id=hand_id, seats=(1 - BUTTON, BUTTON), positions=dict(POSITIONS), button_seat=BUTTON, board=board,
+        hole_cards={me: ours, 1 - me: theirs}, starting_stacks={0: STACK, 1: STACK}, actions=history)
+    odds = {k: tuple((Action(ActionType(kind), amount), p) for kind, amount, p in options) for k, options in outcome.odds}
+    cards, choices = luck_terms(result, [odds.get(k) for k in range(len(history))], SMALL_BLIND, BIG_BLIND)
+    at = result.seats.index(me)
+    return (deal_luck(result, BIG_BLIND)[me], *cards[1:, at].tolist(), float(choices[:, at].sum()))
 
 
 class SlumbotSession:
@@ -198,6 +224,7 @@ class SlumbotSession:
         self.hands += 1
         me = int(response.get("client_pos", 0))
         hole = tuple(card_id(c) for c in response["hole_cards"])
+        odds = []
         while response.get("winnings") is None:
             state = parse_action(response.get("action", ""))
             if state.to_act != me:
@@ -206,6 +233,9 @@ class SlumbotSession:
             obs = observation(state, me, hole, board, hand_id, tuple(self.previous[-10:]))
             try:
                 action = validate(self.agent.act(obs), obs.legal_actions, obs.min_raise_to, obs.max_raise_to)
+                drawn = action.odds() if callable(action.odds) else action.odds
+                if drawn:
+                    odds.append((len(obs.history), tuple((a.type.value, a.amount, round(p, 6)) for a, p in drawn)))
             except Exception:
                 action = Action.check() if ActionType.CHECK in obs.legal_actions else Action.fold()
             response = self._call("/api/act", {"incr": to_incr(action)})
@@ -219,7 +249,14 @@ class SlumbotSession:
         self.previous.append(record)
         self.agent.observe_hand(record)
         baseline = response.get("baseline_winnings")
-        return HandOutcome(winnings, None if baseline is None else float(baseline), response.get("action", ""), me)
+        theirs = tuple(card_id(c) for c in response.get("bot_hole_cards") or ())
+        outcome = HandOutcome(winnings, None if baseline is None else float(baseline), response.get("action", ""), me,
+                              (hole, theirs, board), tuple(odds))
+        try:
+            outcome.luck = hand_luck(outcome, hand_id)
+        except Exception as exc:  # only a statistic
+            print(f"no luck estimate for hand {hand_id}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return outcome
 
     def play(self, hands: int, progress: Callable[[int, list[HandOutcome]], None] | None = None,
              max_failures: int = 5, backoff: float = 5.0) -> list[HandOutcome]:
@@ -267,4 +304,8 @@ def summarize(outcomes: list[HandOutcome]) -> dict[str, float | int | None]:
         # under that reading the estimate is winnings minus baseline.
         out["minus_baseline_bb100"], out["minus_baseline_se"] = rate(
             [o.winnings - o.baseline for o in outcomes])
+    known = [o for o in outcomes if o.luck is not None]
+    if known:
+        out["adjusted_hands"] = len(known)
+        out["adjusted_bb100"], out["adjusted_se"] = rate([o.winnings - sum(o.luck) for o in known])
     return out

@@ -18,7 +18,12 @@ cards face up, if the hand went on as the stored six-handed strategy
 * Before the flop its preflop choices are followed, and a flop is worth each
   player's equity.
 * Where its tree does not fit the hand (more players than it allows, one raise too
-  many), an equity estimate with a guess at who folds takes over.
+  many), the hand is checked down after a guess at who folds: whoever holds one of
+  the weakest hands, as many of them as the size of the bet asks for.
+
+Two players are taken for the button and the big blind at a table where everybody
+else has folded. ``deal_luck`` also takes out the luck of their hole cards, for matches
+that do not play every deal from both sides.
 
 Real pots differ a little from the tree's, so its values are kept as shares of the pot.
 """
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import replace
 from functools import lru_cache
 from itertools import combinations
 from types import SimpleNamespace
@@ -34,11 +40,14 @@ from types import SimpleNamespace
 import numpy as np
 from numba import njit
 
+from pokerlab.agents.preflop import preflop_percentile
 from pokerlab.engine.actions import ActionType, Odds
 from pokerlab.engine.game import HandResult
-from pokerlab.engine.observations import ActionRecord
+from pokerlab.engine.observations import ActionRecord, Street
 from pokerlab.solver import abstraction as ab
+from pokerlab.solver.blueprint import FOLD, FOLDED_OUT
 from pokerlab.solver.compiled import strengths
+from pokerlab.solver.preflop import class_equity, pair_counts
 from pokerlab.solver.ranges import _CARD1, _CARD2, combo_index
 from pokerlab.strategies.blueprint import Blueprint, Line, library, load_blueprint
 
@@ -46,8 +55,9 @@ RAISES = (ActionType.BET, ActionType.RAISE)
 BOARDS = 1500  # sampled boards for equity before the flop
 FLOP_WEIGHT = 2.3  # a flop that helps also wins later bets; fitted on 1,600 hands (any fixed number is unbiased)
 RIVERS = 6  # sampled rivers for each turn, for values on the flop
+SAME_POT = 1.6  # the stored tree's pot may be this many times bigger or smaller than the real one
 RARE = 0.04  # ``BlueprintStrategy`` leaves out actions the stored strategy plays less often than this
-FOLD_SLOPE, FOLD_SHIFT = 3.0, 0.5  # the guess at who folds, used only outside the stored tree
+FOLD_WIDTH = 0.15  # how blurred the guess at who folds is; used only outside the stored tree
 
 
 @njit(cache=True)
@@ -99,17 +109,18 @@ def _last(start, count, child):
 
 
 @njit(cache=True)
-def _follow(root, end, player, street, live, paid, start, count, child, offset, probs, bucket, strength, shares):
-    """What each place gets of the pot, on average, at every node from ``root`` to ``end`` (chips still to be put
-    in included, as shares of the pot now).
+def _follow(root, nodes, slot, player, street, live, paid, start, count, child, offset, probs, bucket, strength, shares):
+    """What each place gets of the pot, on average, at every one of ``nodes`` (chips still to be put in included, as
+    shares of the pot now). ``slot[i - root]`` is where node ``i`` is among them.
 
     ``bucket`` is ``(boards, streets, places)`` and ``strength`` ``(boards, places)``. With ``shares`` (one row for
     each set of live places) a hand ends when the flop comes, and is worth those."""
-    size, ahead = end - root, len(shares) > 0
+    size, ahead = len(nodes), len(shares) > 0
     total, value = np.zeros((size, 6)), np.empty((size, 6))
     for b in range(len(bucket)):
-        for i in range(end - 1, root - 1, -1):
-            x, q = i - root, player[i]
+        for x in range(size - 1, -1, -1):
+            i = nodes[x]
+            q = player[i]
             if q >= 0 and not (ahead and street[i] > 0):
                 n = count[i]
                 at = offset[i] + np.int64(bucket[b, street[i], q]) * n
@@ -123,7 +134,7 @@ def _follow(root, end, player, street, live, paid, start, count, child, offset, 
                 for a in range(n):
                     w = probs[at + a]
                     if w > 0 and w >= RARE * mass:
-                        value[x] += w / played * value[child[start[i] + a] - root]
+                        value[x] += w / played * value[slot[child[start[i] + a] - root]]
                 continue
             pot = 0.0
             for p in range(6):
@@ -146,17 +157,27 @@ def _follow(root, end, player, street, live, paid, start, count, child, offset, 
     for x in range(size):
         pot = 0.0
         for p in range(6):
-            pot += paid[root + x, p]
+            pot += paid[nodes[x], p]
         for p in range(6):
-            total[x, p] = (total[x, p] / len(bucket) + paid[root + x, p]) / pot
+            total[x, p] = (total[x, p] / len(bucket) + paid[nodes[x], p]) / pot
     return total
 
 
 @lru_cache(maxsize=6)
-def _stored(depth: float) -> tuple[Blueprint, np.ndarray]:
+def _stored(depth: float) -> tuple[Blueprint, np.ndarray, np.ndarray, np.ndarray]:
+    """A stored strategy, where each part of its tree ends, and the nodes up to the flop with their slots."""
     blueprint = load_blueprint(library()[depth])
     tree = blueprint.tree
-    return blueprint, _last(tree.start, tree.count, tree.child)
+    first = np.zeros(len(tree.player), bool)
+    first[0] = True
+    parent = np.repeat(np.arange(len(tree.count)), tree.count)
+    first[tree.child] = tree.street[parent] == 0
+    slot = np.cumsum(first) - 1
+    return blueprint, _last(tree.start, tree.count, tree.child), np.flatnonzero(first), slot
+
+
+def _nearest_depth(stack_bb: float) -> float:
+    return min(library(), key=lambda d: abs(math.log(d / stack_bb)))
 
 
 class _Hand:
@@ -176,13 +197,15 @@ class _Hand:
         self._values: dict[tuple[int, int], np.ndarray] = {}
         self._buckets = None
         self.blueprint = None
-        if 3 <= n <= 6:
-            depth = sorted(self.stacks)[-2] / big_blind  # the most the deepest player can lose
-            self.blueprint, self.last = _stored(min(library(), key=lambda d: abs(math.log(d / depth))))
-            size = max(self.seats) + 1
-            self.seen = lambda history: SimpleNamespace(
-                stacks=(0,) * size, seat_positions=result.positions, button_seat=result.button_seat, history=history,
-                game=SimpleNamespace(small_blind=small_blind), big_blind=big_blind)
+        if 2 <= n <= 6:
+            self.depth = sorted(self.stacks)[-2]  # the most the deepest player can lose
+            self.blueprint, self.last, self.first, self.slot = _stored(_nearest_depth(self.depth / big_blind))
+            table = SimpleNamespace(stacks=(0,) * (max(self.seats) + 1), seat_positions=result.positions,
+                                    button_seat=result.button_seat, big_blind=big_blind,
+                                    game=SimpleNamespace(small_blind=small_blind))
+            if n == 2:  # button, a small blind who folds, big blind
+                table.stacks, table.seat_positions, table.button_seat = (0,) * 3, {0: "BTN", 1: "SB", 2: "BB"}, 0
+            self.seen = lambda history: SimpleNamespace(**vars(table), history=history)
 
     # --- equity ------------------------------------------------------------------------
 
@@ -219,16 +242,20 @@ class _Hand:
         return out
 
     def guessed(self, known: int, paid: list[float], live: list[int]) -> np.ndarray:
-        """The same, with those who face a bet folding more often the less it suits them."""
+        """The same, but those who face a bet may fold: the more likely, the weaker the hand and the bigger the bet.
+
+        A bet of ``b`` into a pot of ``p`` needs folds from ``b / (p + b)`` of the hands to pay for a bluff, and
+        balanced players fold that many."""
         level = max(paid[i] for i in live)
         facing = [i for i in live if paid[i] < min(level, self.stacks[i])]
         if not facing:
             return self.checked_down(known, paid, live)
         called = [min(level, self.stacks[i]) if i in facing else p for i, p in enumerate(paid)]
-        equity, folds = dict(zip(live, self.shares(known, tuple(live)))), []
+        folds = []
         for i in facing:
-            edge = equity[i] - (called[i] - paid[i]) / sum(called)
-            folds.append(1 / (1 + math.exp(FOLD_SLOPE * edge - FOLD_SHIFT)))
+            bet = called[i] - paid[i]
+            weak = bet / sum(paid) - self._strength(known, i)
+            folds.append(1 / (1 + math.exp(-weak / FOLD_WIDTH)))
         total = np.zeros(len(paid))
         for who in range(1 << len(facing)):
             chance, now, left = 1.0, list(paid), list(live)
@@ -242,7 +269,23 @@ class _Hand:
             total += chance * self.checked_down(known, now, left)
         return total
 
+    def _strength(self, known: int, i: int) -> float:
+        """Roughly the share of hands that player ``i``'s beats, from 0 to 1."""
+        if known == 0:
+            return 1 - preflop_percentile(tuple(self.holes[i].tolist()))
+        flop, turn, river = self._bucket_tables()
+        board = self.result.board
+        bucket = (flop, turn[board[3]] if known > 3 else None, river[board[3], board[4]] if known > 4 else None)[known - 3]
+        return float(bucket[i]) / (ab.RIVER_BUCKETS - 1)
+
     # --- the stored strategy -----------------------------------------------------------
+
+    def _bucket_tables(self):
+        if self._buckets is None:
+            hands, centres = np.array([combo_index(h) for h in self.holes.tolist()]), ab.load_centres()
+            self._buckets = _hand_buckets(hands, np.array(self.result.board[:3], np.int64), ab.EDGES, centres[3],
+                                          centres[4], _CARD1, _CARD2)
+        return self._buckets
 
     def _runouts(self, street: int) -> list[tuple[int, int]]:
         board = self.result.board
@@ -270,20 +313,19 @@ class _Hand:
                             where = [places[i] for i in players]
                             shares[sum(1 << p for p in where), where] = self.shares(0, players)
             else:
-                if self._buckets is None:
-                    centres = ab.load_centres()
-                    self._buckets = _hand_buckets(hands, np.array(self.result.board[:3], np.int64), ab.EDGES,
-                                                  centres[3], centres[4], _CARD1, _CARD2)
+                on_flop, on_turn, on_river = self._bucket_tables()
                 runouts = self._runouts(street)
                 turn, river = np.array(runouts).T
                 bucket = np.zeros((len(runouts), 4, 6), np.uint8)
-                bucket[:, 1, places] = self._buckets[0]
-                bucket[:, 2, places] = self._buckets[1][turn]
-                bucket[:, 3, places] = self._buckets[2][turn, river]
+                bucket[:, 1, places] = on_flop
+                bucket[:, 2, places] = on_turn[turn]
+                bucket[:, 3, places] = on_river[turn, river]
                 strength = np.full((len(runouts), 6), -1, np.int64)
                 boards = np.array([[*self.result.board[:3], *r] for r in runouts], np.int64)
                 strength[:, places] = strengths(self.holes[:, 0], self.holes[:, 1], boards)
-            self._values[key] = _follow(root, self.last[root], tree.player, tree.street, tree.live, tree.paid,
+            nodes = np.arange(root, self.last[root]) if street else self.first
+            slot = np.arange(len(nodes)) if street else self.slot
+            self._values[key] = _follow(root, nodes, slot, tree.player, tree.street, tree.live, tree.paid,
                                         tree.start, tree.count, tree.child, self.blueprint.offset,
                                         self.blueprint.probs, bucket, strength, shares)
         return self._values[key]
@@ -293,14 +335,59 @@ class _Hand:
         plays on; None if its tree has nothing like this hand."""
         if self.blueprint is None:
             return None
+        if len(self.seats) == 2 and history:
+            as_seat = {self.seats[0]: 2, self.seats[1]: 0}
+            history = tuple(replace(a, seat=as_seat[a.seat]) for a in history)
+            history = (history[0], ActionRecord(1, Street.PREFLOP, ActionType.FOLD, 0), *history[1:])
         line = Line(self.blueprint, self.seen(history))
         tree = self.blueprint.tree
-        if line.broken or line.extra or line.odd or (street > 0 and tree.street[line.node] == 0):
+        if line.broken or line.extra or (street > 0 and tree.street[line.node] == 0):
+            return None
+        # An unusual size counts as the nearest one, as long as that leaves about the same pot and stacks.
+        there, whole = tree.paid[line.node], self.blueprint.spec["stack"]
+        if (there.max() >= whole) != (max(paid) >= sorted(self.stacks)[-2]):
+            return None
+        if not 1 / SAME_POT < (sum(paid) / self.depth) / (float(there.sum()) / whole) < SAME_POT:
             return None
         root = 0 if street == 0 else next((n for n, _ in line.path if tree.street[n] == street), line.node)
-        places = [line.place[s] for s in self.seats]
-        share = self._tree_values(street, root, places)[line.node - root][places]
+        places = [line.place[s] for s in self.seats] if len(self.seats) > 2 else [line.place[2], line.place[0]]
+        at = self.slot[line.node] if street == 0 else line.node - root
+        share = self._tree_values(street, root, places)[at][places]
         return share * sum(paid) - np.array(paid)
+
+
+@lru_cache(maxsize=6)
+def _deal_values(depth: float) -> np.ndarray:
+    """Big blinds the button wins from the big blind, on average, for each pair of hands (169 classes each)."""
+    blueprint = _stored(depth)[0]
+    tree, equity = blueprint.tree, class_equity()
+
+    def value(node: int) -> np.ndarray | float:
+        button, blind = float(tree.paid[node, 3]), float(tree.paid[node, 5])
+        player = tree.player[node]
+        if player == FOLDED_OUT:
+            return blind if tree.live[node] == 1 << 3 else -max(button, 0.5)  # with two players it posts the small blind
+        if player < 0 or tree.street[node] > 0:
+            return equity * (button + blind) - button
+        if player == 4 or player < 3:  # the small blind and the seats before the button are not there
+            return value(int(tree.child[blueprint.edge(node, FOLD)]))
+        chances = blueprint.strategy(node)
+        chances = np.where(chances < RARE, 0, chances)
+        chances /= chances.sum(axis=1, keepdims=True)
+        parts = [value(int(tree.child[k])) for k in blueprint.edges(node)]
+        return sum((p[:, None] if player == 3 else p[None, :]) * v for p, v in zip(chances.T, parts))
+
+    return value(0)
+
+
+def deal_luck(result: HandResult, big_blind: int) -> dict[int, float]:
+    """Two players: chips each owes to the hole cards they were dealt, compared with every deal they could get."""
+    blind, button = result.seats
+    values = _deal_values(_nearest_depth(min(result.starting_stacks.values()) / big_blind))
+    counts, classes = pair_counts(), ab.preflop_buckets()
+    mine, theirs = (classes[combo_index(result.hole_cards[s])] for s in (button, blind))
+    luck = float(values[mine, theirs] - (counts * values).sum() / counts.sum()) * big_blind
+    return {button: luck, blind: -luck}
 
 
 def choice_luck(result: HandResult, odds: list[Odds | None], small_blind: int, big_blind: int) -> dict[int, float]:
@@ -353,14 +440,11 @@ def luck_terms(result: HandResult, odds: list[Odds | None], small_blind: int, bi
         if options and set(options) != {did}:
             values = {}
             for kind, amount in {**options, did: 0}:
-                now, _ = after(i, kind, amount)
+                now, left = after(i, kind, amount)
                 record = ActionRecord(a.seat, a.street, kind, amount if kind in RAISES else int(now[i] - paid[i]),
                                       now[i] >= hand.stacks[i])
-                values[kind, amount] = hand.followed(street, (*history[:k], record), now)
-                if values[kind, amount] is None:
-                    break
-            if any(v is None for v in values.values()):
-                values = {key: hand.guessed(known(street), *after(i, *key)) for key in {**options, did: 0}}
+                value = hand.followed(street, (*history[:k], record), now)
+                values[kind, amount] = hand.guessed(known(street), now, left) if value is None else value
             luck[1, street] += values[did] - sum(p * values[key] for key, p in options.items())
         paid, live = after(i, a.type, a.amount)
     if len(live) > 1:

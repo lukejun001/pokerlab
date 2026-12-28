@@ -2,7 +2,8 @@ import pytest
 
 from pokerlab.agents.base import Agent
 from pokerlab.connectors.slumbot import SlumbotError, SlumbotSession, parse_action, summarize, to_incr
-from pokerlab.engine.actions import Action, ActionType
+from pokerlab.engine.actions import Action, ActionType, with_odds
+from pokerlab.engine.cards import parse_cards
 from pokerlab.engine.observations import Street
 
 
@@ -81,6 +82,35 @@ def test_session_plays_a_scripted_hand():
     assert (first.to_call, first.position, first.stack, first.street) == (200, "BB", 19_900, Street.PREFLOP)
     assert agent.records[0].net == {0: 500, 1: -500}
     assert summarize([outcome])["bb100"] == pytest.approx(500)
+
+
+class Mixes(CheckCall):
+    """Calls or folds before the flop, and says so."""
+
+    def act(self, obs):
+        action = super().act(obs)
+        return with_odds(action, [(Action.fold(), 0.25), (action, 0.75)]) if obs.to_call else action
+
+
+def test_luck_is_taken_out_when_slumbot_shows_its_cards():
+    hand = {"client_pos": 0, "hole_cards": ["Ac", "Ad"], "board": []}
+    end = {"action": "b200c/kk/kk/kk", "board": ["2c", "7h", "Kd", "5s", "As"], "winnings": 200}
+
+    def played(end):
+        replies = iter([{**hand, "action": "b200"}] + [
+            {"action": a, "board": end["board"][:n]} for a, n in (("b200c/", 3), ("b200c/kk/", 4), ("b200c/kk/kk/", 5))] + [end])
+        return SlumbotSession(Mixes(), lambda path, body: next(replies)).play_hand()
+
+    shown = played({**end, "bot_hole_cards": ["Kh", "Qh"]})
+    assert shown.cards == (parse_cards("AcAd"), parse_cards("KhQh"), parse_cards("2c7hKd5sAs"))
+    assert shown.odds == ((1, (("fold", None, 0.25), ("call", None, 0.75))),)
+    deal, flop, turn, river, choice = shown.luck
+    assert deal > 0 and river > 0 and choice > 0  # aces, no king on the river, and not the fold
+    summary = summarize([shown, shown])
+    assert summary["adjusted_hands"] == 2
+    assert summary["adjusted_bb100"] == pytest.approx(summary["bb100"] - sum(shown.luck))
+    hidden = played(end)
+    assert hidden.luck is None and "adjusted_bb100" not in summarize([hidden])
 
 
 def test_session_drops_failed_hands_and_gives_up_after_repeated_failures():
