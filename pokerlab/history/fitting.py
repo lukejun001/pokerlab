@@ -175,7 +175,7 @@ class FitResult:
     targets: dict[str, dict[str, Any]]
     achieved: dict[str, PlayerProfile]  # final evaluation run
     errors: dict[str, float]  # final mean absolute error per player
-    history: list[float] = field(default_factory=list)  # table mean error after each run
+    history: list[float] = field(default_factory=list)  # baseline, every proposal, independent check
     hero: bool = False
     hands_per_run: int = 0
 
@@ -214,7 +214,7 @@ def fit_table(
     params = {name: initial_params(goal[name]) for name in players}
     history: list[float] = []
 
-    def run(run_seed: int, run_hands: int) -> ProfileSet:
+    def run(run_seed: int, run_hands: int, settings: dict[str, dict[str, Any]]) -> ProfileSet:
         config = SimulationConfig(
             name="fit",
             hands=run_hands,
@@ -227,19 +227,46 @@ def fit_table(
             chunk_size=max(200, run_hands // 8),
             workers=workers,
             collect_profiles=True,
-            lineup=lineup(players, params, hero),
+            lineup=lineup(players, settings, hero),
         )
         return run_batch(config, progress=False).profiles
 
-    for step in range(iterations):
-        sim = run(seed, hands)
-        error = sum(fit_error(goal[n], sim.players[n]) for n in players) / len(players)
-        history.append(error)
-        if progress:
-            progress(f"  run {step + 1}/{iterations}: mean error {100 * error:.1f} points")
-        params = {n: adjust(params[n], goal[n], sim.players[n]) for n in players}
+    def measure(settings: dict[str, dict[str, Any]]) -> tuple[ProfileSet, float]:
+        observed = run(seed, hands, settings)
+        error = sum(fit_error(goal[n], observed.players[n]) for n in players) / len(players)
+        history.append(error)  # Keep rejected scores visible, too.
+        return observed, error
 
-    final = run(seed + 1_000_003, hands * 2)  # fresh cards, twice the hands
+    if iterations > 0:
+        sim, best = measure(params)
+        if progress:
+            progress(f"  baseline: mean error {100 * best:.1f} points")
+    # Changing who reaches the flop changes the postflop sample. If a joint step
+    # regresses, try the two groups separately from the same incumbent.
+    postflop = {"bet_frequency", "raise_frequency", "fold_frequency"}
+    phase = 0
+    for step in range(iterations):
+        candidate = {n: adjust(params[n], goal[n], sim.players[n]) for n in players}
+        if phase:
+            for n in players:
+                for key in candidate[n]:
+                    if (key in postflop) != (phase == 2):
+                        candidate[n][key] = params[n][key]
+        observed, error = measure(candidate)
+        accepted = error < best
+        if progress:
+            group = ("joint", "preflop", "postflop")[phase]
+            progress(f"  run {step + 1}/{iterations} ({group}): mean error {100 * error:.1f} points"
+                     + (" (kept)" if accepted else " (rejected)"))
+        if accepted:
+            params, sim, best = candidate, observed, error
+            phase = 0
+        elif phase == 2:
+            break  # All three proposals would now repeat identically.
+        else:
+            phase += 1
+
+    final = run(seed + 1_000_003, hands * 2, params)  # fresh cards, twice the hands
     errors = {n: fit_error(goal[n], final.players[n]) for n in players}
     history.append(sum(errors.values()) / len(errors))
     if progress:
