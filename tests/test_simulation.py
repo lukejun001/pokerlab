@@ -246,13 +246,33 @@ def test_an_experiment_can_be_shared_between_computers(tmp_path, capsys):
         add_up([lines[1], lines[2].replace(json.loads(lines[2])["mark"], "0" * 12)])
 
 
-def test_the_second_computers_match_is_playable_and_fits_its_log():
+def test_the_second_computers_work_is_allowed_and_fits_its_log():
     from pathlib import Path
 
     from pokerlab.simulation.batch import chunk_plan
+    from pokerlab.simulation.jobs import check
     from pokerlab.simulation.parts import load
 
-    _, _, configs = load(Path(__file__).parent.parent / "experiments" / "second-pc.json")
-    assert [c.players for c in configs] == [3, 4, 5, 6] and len({c.seed for c in configs}) == 4
-    chunks = sum(len(chunk_plan(c.hands, c.chunk_size)) for c in configs)
-    assert chunks * 3500 < 1024 * 1024  # a line is up to 3.5 kB, and the job's log ends at 1 MB
+    root, lines = Path(__file__).parent.parent, 0
+    for name, *args in check(json.loads((root / "experiments" / "second-pc.json").read_text(encoding="utf-8"))):
+        if name == "part":
+            _, _, configs = load(root / args[args.index("--experiment") + 1])
+            lines += sum(len(chunk_plan(c.hands, c.chunk_size)) for c in configs)
+    assert lines * 3500 < 1024 * 1024  # a line is up to 3.5 kB, and the job's log ends at 1 MB
+
+
+def test_a_job_runs_offline_work_only(tmp_path, capsys):
+    from pokerlab.simulation.jobs import check
+
+    experiment, job = tmp_path / "x.json", tmp_path / "job.json"
+    experiment.write_text(json.dumps({"name": "x", "configs": [{"hands": 4, "chunk_size": 2, "players": 2, "lineup": [
+        {"type": "TAG", "id": "A"}, {"type": "LAG", "id": "B"}]}]}), encoding="utf-8")
+    job.write_text(json.dumps({"steps": [["part", "1/1", "--experiment", str(experiment)]]}), encoding="utf-8")
+    assert main(["job", str(job)]) == 0
+    assert capsys.readouterr().out.count('"experiment": "x"') == 2
+    for step in (["slumbot"], ["pokerth"], ["table"], ["realization"], ["realization", "--out", "pokerlab/x.json"],
+                 ["realization", "--out", "results/../x.json"], ["attack", "--out=x.json"], ["attack", "--ou", "x.json"]):
+        with pytest.raises(ValueError):
+            check({"steps": [step]})
+    with pytest.raises(ValueError):
+        check({"steps": [["part", "1/1"]], "show": ["C:/secret.json"]})

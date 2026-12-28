@@ -220,7 +220,7 @@ def _calibrate(job) -> tuple[float, dict]:
     return stack, entry
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     from pokerlab.simulation.batch import worker_pool
 
     parser = argparse.ArgumentParser(description="measure preflop realization with flop solves")
@@ -233,7 +233,7 @@ def main() -> None:
     parser.add_argument("--deep-flops", action="store_true", help="play the turn and river out (slower, more accurate)")
     parser.add_argument("--workers", type=int, default=8, help="stack depths measured at the same time")
     parser.add_argument("--out", type=Path, default=REALIZATION_PATH)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.flop_model and default_model() is None:
         parser.error("no flop leaf model; train one with pokerlab.solver.leafmodel")
     data = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else {}

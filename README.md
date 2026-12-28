@@ -267,9 +267,11 @@ adds up the saved output of all parts:
 .venv/bin/python -m pokerlab part --sum part1.txt part2.txt part3.txt part4.txt
 ```
 
-`experiments/second-pc.json` is the match a second computer plays as a whole (`part 1/1`):
-`exploit` against the blueprint at three to six seats, 600 deals each. The table sizes take
-turns, so a run cut short has played about as much of each.
+A second computer needs only one fixed command, `python -m pokerlab job`. It does the work
+listed in `experiments/second-pc.json`: any `part`, `attack` or preflop calibration
+(`realization`), nothing that uses the network, with files only under `results/`. At the
+moment that is `exploit` against the blueprint at three to six seats, 600 deals each. The
+table sizes take turns, so a run cut short has played about as much of each.
 
 The same rule applies in continuous mode: stacks, rebuys and the public
 opponent stats agents see all start fresh at every chunk boundary, so a

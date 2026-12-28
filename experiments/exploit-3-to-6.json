@@ -1,0 +1,83 @@
+{
+ "name": "exploit-3-to-6-players",
+ "configs": [
+  {
+   "players": 3,
+   "seed": 4103,
+   "hands": 600,
+   "chunk_size": 10,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "lineup": [
+    {"type": "Experimental", "id": "Hero", "params": {"strategy": "exploit"}},
+    {"type": "Experimental", "id": "Seat1", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat2", "params": {"strategy": "blueprint"}}
+   ]
+  },
+  {
+   "players": 4,
+   "seed": 4104,
+   "hands": 600,
+   "chunk_size": 10,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "lineup": [
+    {"type": "Experimental", "id": "Hero", "params": {"strategy": "exploit"}},
+    {"type": "Experimental", "id": "Seat1", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat2", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat3", "params": {"strategy": "blueprint"}}
+   ]
+  },
+  {
+   "players": 5,
+   "seed": 4105,
+   "hands": 600,
+   "chunk_size": 10,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "lineup": [
+    {"type": "Experimental", "id": "Hero", "params": {"strategy": "exploit"}},
+    {"type": "Experimental", "id": "Seat1", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat2", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat3", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat4", "params": {"strategy": "blueprint"}}
+   ]
+  },
+  {
+   "players": 6,
+   "seed": 4106,
+   "hands": 600,
+   "chunk_size": 10,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "lineup": [
+    {"type": "Experimental", "id": "Hero", "params": {"strategy": "exploit"}},
+    {"type": "Experimental", "id": "Seat1", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat2", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat3", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat4", "params": {"strategy": "blueprint"}},
+    {"type": "Experimental", "id": "Seat5", "params": {"strategy": "blueprint"}}
+   ]
+  }
+ ]
+}

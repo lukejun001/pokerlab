@@ -433,6 +433,12 @@ def cmd_part(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_job(args: argparse.Namespace) -> int:
+    from pokerlab.simulation.jobs import run_file
+
+    return run_file(args.file)
+
+
 def cmd_slumbot(args: argparse.Namespace) -> int:
     import json
 
@@ -548,6 +554,10 @@ def main(argv: list[str] | None = None) -> int:
     par.add_argument("--workers", type=int, default=1)
     par.add_argument("--sum", nargs="+", metavar="FILE", help="add up the saved output of all parts instead")
     par.set_defaults(func=cmd_part)
+
+    job = sub.add_parser("job", help="do the offline work listed in a file, for a second computer")
+    job.add_argument("file", nargs="?", default="experiments/second-pc.json")
+    job.set_defaults(func=cmd_job)
 
     slum = sub.add_parser("slumbot", help="benchmark a strategy against Slumbot's public heads-up API")
     slum.add_argument("--hands", type=int, default=100)
