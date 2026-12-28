@@ -453,6 +453,21 @@ def test_the_hand_we_hold_is_always_solved():
         assert hand not in solve_spot(*args, iterations=1, min_weight=0.02).combos[0]
 
 
+def test_many_unlikely_hands_are_not_left_out():
+    """A few likely hands and hundreds of unlikely ones that are most of the range together."""
+    board = tuple(parse_cards("Kd8h4c2s"))
+    live = card_mask(board).astype(float)
+    strong = np.zeros(NUM_COMBOS)
+    strong[[combo_index(parse_cards(c)) for c in ("KsKh", "8s8c", "4s4h")]] = 1.0
+    theirs = np.maximum(strong, 0.01 * live)
+    spot = solve_spot(board, (live, theirs), 600.0, (0.0, 0.0), (900.0, 900.0), 0, Sizing(), 100.0, iterations=1, drop=0.03)
+    assert theirs[spot.combos[1]].sum() >= 0.97 * theirs.sum()
+    assert len(spot.combos[1]) > 0.9 * live.sum()
+    few = np.maximum(strong, 1e-5 * live)  # here they are next to nothing
+    spot = solve_spot(board, (live, few), 600.0, (0.0, 0.0), (900.0, 900.0), 0, Sizing(), 100.0, iterations=1, drop=0.03)
+    assert len(spot.combos[1]) == 3
+
+
 def test_solve_spot_can_play_flops_out():
     board = tuple(parse_cards("Kd8h4c"))
     ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.06, 1.0, 0.004) for s in (1, 2))
