@@ -208,6 +208,7 @@ pokerlab/
     configurations.py  config loading, presets, overrides
     controller.py      runs one chunk: seating, button, stacks, rebuys, public stats
     batch.py           chunk plan, worker pool, stall timeout
+    parts.py           an experiment in parts, to share between computers
   analysis/
     statistics.py    per-agent and table stats (mergeable)
     luck.py          unbiased luck adjustment (board cards, own sampling)
@@ -256,6 +257,15 @@ agents with seeds derived from `(seed, chunk)`, and cards depend only on
 workers give identical numbers (checked in tests and at 10,000 hands). Two
 configs with the same seed see the same cards hand for hand, which makes A/B
 comparisons much less noisy than independent samples.
+
+So an experiment can be shared between computers. `part` plays, say, the second quarter of
+all the chunks in a JSON file of configs and prints one line of results per chunk; `--sum`
+adds up the saved output of all parts:
+
+```bash
+.venv/bin/python -m pokerlab part 2/4 --experiment experiments/current.json --workers 3 > part2.txt
+.venv/bin/python -m pokerlab part --sum part1.txt part2.txt part3.txt part4.txt
+```
 
 The same rule applies in continuous mode: stacks, rebuys and the public
 opponent stats agents see all start fresh at every chunk boundary, so a

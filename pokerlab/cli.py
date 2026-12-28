@@ -414,6 +414,25 @@ def cmd_pokerth(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_part(args: argparse.Namespace) -> int:
+    import json
+
+    from pokerlab.simulation.parts import add_up, play_part
+
+    if args.sum:
+        for r in add_up(line for f in args.sum for line in Path(f).read_text(encoding="utf-8").splitlines()):
+            print(f"config {r['config']}, {r['agent']:<20} {r['bb100']:+8.1f} +/- {r['ci95']:5.1f} bb/100 "
+                  f"({r['hands']:,} hands, {r['chunks']} chunks)")
+        return 0
+    try:
+        part, parts = (int(x) for x in (args.part or "").split("/"))
+    except ValueError:
+        raise SystemExit("say which part to play, for example 2/4") from None
+    for result in play_part(args.experiment, part, parts, args.workers):
+        print(json.dumps(result), flush=True)
+    return 0
+
+
 def cmd_slumbot(args: argparse.Namespace) -> int:
     import json
 
@@ -522,6 +541,13 @@ def main(argv: list[str] | None = None) -> int:
     att.add_argument("--progress", action="store_true", help="show hands done and ETA")
     att.add_argument("--out", help="results JSON, saved after every attack")
     att.set_defaults(func=cmd_attack)
+
+    par = sub.add_parser("part", help="play one part of an experiment, to share it between computers")
+    par.add_argument("part", nargs="?", help="which part of how many, e.g. 2/4")
+    par.add_argument("--experiment", default="experiments/current.json", help="JSON file with the simulations")
+    par.add_argument("--workers", type=int, default=1)
+    par.add_argument("--sum", nargs="+", metavar="FILE", help="add up the saved output of all parts instead")
+    par.set_defaults(func=cmd_part)
 
     slum = sub.add_parser("slumbot", help="benchmark a strategy against Slumbot's public heads-up API")
     slum.add_argument("--hands", type=int, default=100)

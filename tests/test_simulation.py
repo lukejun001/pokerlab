@@ -5,7 +5,7 @@ import pytest
 from pokerlab.analysis.reporting import agent_table, export, render_report
 from pokerlab.cli import main
 from pokerlab.simulation.batch import chunk_plan, run_batch
-from pokerlab.simulation.configurations import list_presets, load_config
+from pokerlab.simulation.configurations import SimulationConfig, list_presets, load_config
 from pokerlab.simulation.controller import run_chunk, seat_lineup
 
 
@@ -217,3 +217,28 @@ def test_batch_collects_agent_diagnostics():
     result = run_batch(config, progress=False)
     assert result.diagnostics["Hero"]["decisions"] > 0
     assert result.diagnostics["TAG"] == {}
+
+
+def test_an_experiment_can_be_shared_between_computers(tmp_path, capsys):
+    from pokerlab.simulation.parts import add_up
+
+    config = {"hands": 60, "chunk_size": 10, "players": 2, "duplicate": True, "luck_adjust": True,
+              "rake": {"percentage": 0, "cap": None}, "lineup": [{"type": "TAG", "id": "A"}, {"type": "LAG", "id": "B"}]}
+    path = tmp_path / "experiment.json"
+    path.write_text(json.dumps({"name": "x", "configs": [config, {**config, "seed": 7}]}), encoding="utf-8")
+    saved = []
+    for part in (1, 2, 3):
+        assert main(["part", f"{part}/3", "--experiment", str(path)]) == 0
+        saved.append(tmp_path / f"{part}.txt")
+        saved[-1].write_text("a note\n" + capsys.readouterr().out, encoding="utf-8")
+    lines = [line for f in saved for line in f.read_text(encoding="utf-8").splitlines()]
+    assert sum(line.startswith("{") for line in lines) == 12
+    for i, seed in ((0, 42), (1, 7)):
+        whole = run_batch(SimulationConfig(**{**config, "seed": seed}), progress=False).stats.agents["A"].summary(50)
+        mine = next(r for r in add_up(lines + lines[:3]) if (r["config"], r["agent"]) == (i, "A"))  # one came twice
+        assert mine["hands"] == 120 and mine["chunks"] == 6
+        assert mine["bb100"] == pytest.approx(whole["adjusted_bb100"])
+        assert mine["ci95"] == pytest.approx(1.96 * whole["adjusted_bb100_std_error"])
+    assert main(["part", "--sum", *map(str, saved)]) == 0 and "config 1, B" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="different experiments"):
+        add_up([lines[1], lines[2].replace(json.loads(lines[2])["mark"], "0" * 12)])
