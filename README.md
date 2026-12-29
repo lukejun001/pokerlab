@@ -714,7 +714,23 @@ Against copies the gain is only just clear. A simpler version that solves only t
 river (`multiway=3`) gained nothing against them (-0.10 +/- 0.38). It costs about 20
 seconds of one core per such pot, 4 to 8 of every 100 hands. Other stacks and table
 sizes have been checked for errors, not measured. All other six-handed results in
-this section are from before this change; `exploit?multiway=0` still plays that way.
+this section are from before this change, except the next one; `exploit?multiway=0`
+still plays that way.
+
+**Against the stored blueprint.** One `exploit` against a table full of `blueprint`, with the
+version of 28 December 2026: 600 deals per table size, each played once from every seat (100bb,
+no rake, luck-adjusted, new opponents every 10 deals; `experiments/exploit-3-to-6.json`):
+
+| players | `exploit`, bb/100 | hands |
+|---|---|---|
+| 3 | +11.9 +/- 33.4 | 1,800 |
+| 4 | **+42.0 +/- 29.6** | 2,400 |
+| 5 | +22.5 +/- 23.3 | 3,000 |
+| 6 | +9.9 +/- 16.4 | 3,600 |
+| average of the four | **+21.6 +/- 13.2** | 10,800 |
+
+Solving at the table and reading opponents beats the stored strategy they start from. On its
+own only the table of four is clear, and the match is too small to rank the table sizes.
 
 The blueprint (13 MB) is in the repository. This trains another one, played
 with `blueprint?exploit=true&path=results/my_blueprint.npz`; three hours on two
