@@ -173,7 +173,7 @@ pokerlab/
   strategies/
     base.py          Strategy interface and loader
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
-    gto.py           GTOStrategy: heads-up solved preflop, re-solved postflop
+    gto.py           GTOStrategy: heads-up solved preflop, solved street by street postflop
     exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies;
                      plays the blueprint with three to six players
     blueprint.py     BlueprintStrategy: plays the six-handed self-play solution, optionally solving live
@@ -432,7 +432,7 @@ is the yardstick throughout.
 | Six-handed preflop (`solver/ring.py`, opt-in: `ring=true`) | fold, call, raise and all-in for six seats at 100bb, no limps, up to two callers of an open; pots with three or more players use a product-of-equities share | opens 16/21/25/36/47% from UTG to the small blind. Before calibration a best response gains under 0.005bb a hand per seat within this model. No equilibrium guarantee with more than two players. See the six-handed results below: it does not beat the simple rules yet |
 | Six-handed blueprint (`solver/blueprint.py`, played by `exploit` with three to six players, or directly: `blueprint`) | **approximate**: whole hands at 10, 20, 45, 100 and 200bb learned by self-play (external-sampling Monte Carlo CFR with linear discounting), with hands grouped into 80 buckets per street after the flop, few bet sizes and at most three players on the flop | at 10bb heads-up the same trainer finds the known push/fold solution. No equilibrium guarantee with more than two players. See the six-handed results below |
 | Pots with three or four players (`solver/multiway.py`, **default** in `exploit`; `multiway=0` turns it off, 2 starts on the turn, 3 on the river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. It beats the stored blueprint in these pots; see the six-handed results below |
-| `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every postflop decision re-solved from the exact state | a preflop raise of another size than the solved one (2.5bb, then 3x, then 2.3x) is solved again at its own size, in about a second the first time; a bet after the flop that is not within 1.4 times of a solved size (1.1 on the river) is solved again with its size in the tree (`exact_sizes`; before 28 December 2026 it was mapped by the pseudo-harmonic rule); fallbacks and off-tree actions are counted in `strategy.stats` |
+| `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every street solved at the table, bets answered from the solution in which the bettor could still choose (see "Answering bets") | a preflop raise of another size than the solved one (2.5bb, then 3x, then 2.3x) is solved again at its own size, in about a second the first time; a bet after the flop that is not within 1.1 times of a solved size is solved with its size in the tree (`exact_sizes`; before 28 December 2026 it was mapped by the pseudo-harmonic rule); fallbacks and off-tree actions are counted in `strategy.stats` |
 | `ExploitStrategy` | GTO plus node-locks for opponents whose observed frequencies show that they are not balanced, with a weight of at most 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data, or against a balanced player, it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
@@ -632,6 +632,11 @@ raw -44 +/- 114, winnings minus baseline +55 +/- 86. That points the same
 way as the self-play result, but the change between the two runs is not
 significant on its own.
 
+The same match with the version of 28 December 2026, 5,000 hands fixed beforehand
+(`results/slumbot_v6`): **-22 +/- 40** with the luck of the cards and of our own choices taken
+out, raw -34 +/- 53, winnings minus baseline +11 +/- 48. No clear difference from Slumbot. That
+version still folded too much to bets after the flop (see "Answering bets").
+
 **Six-handed results** (100bb, no rake, duplicate, luck-adjusted). Against TAG,
 LAG, CallingStation, Balanced and LoosePassive, as the difference from
 `EquityStrategy` on the same deals:
@@ -713,7 +718,7 @@ current bot, and do not lose against the built-in ones.
 Against copies the gain is only just clear. A simpler version that solves only the
 river (`multiway=3`) gained nothing against them (-0.10 +/- 0.38). It costs about 20
 seconds of one core per such pot, 4 to 8 of every 100 hands. Other stacks and table
-sizes have been checked for errors, not measured. All other six-handed results in
+sizes have not been measured this way. All other six-handed results in
 this section are from before this change, except the next one; `exploit?multiway=0`
 still plays that way.
 
@@ -731,6 +736,10 @@ no rake, luck-adjusted, new opponents every 10 deals; `experiments/exploit-3-to-
 
 Solving at the table and reading opponents beats the stored strategy they start from. On its
 own only the table of four is clear, and the match is too small to rank the table sizes.
+
+With six players and other stacks (3,600 hands each, played to see whether solving live does
+harm there): +2.2 +/- 11.5 at 45bb and +29.5 +/- 40.3 at 200bb. No sign of harm, and no proof
+of a gain. All of these are from before the change in "Answering bets".
 
 The blueprint (13 MB) is in the repository. This trains another one, played
 with `blueprint?exploit=true&path=results/my_blueprint.npz`; three hours on two
@@ -804,18 +813,39 @@ random. Share of the pot given up per such bet, against a bettor in equilibrium 
 use the size (50% to 200% of the pot) next to four other menus of its own, judged by the
 bettor's best response (`results/odd_bets.txt`, plus or minus one standard error):
 
-| Street | rounded at random (before) | nearest size | solved at its size | the bot now |
-|---|---|---|---|---|
-| river, 137 bets | 3.45 +/- 0.25 | 1.83 +/- 0.28 | 0.55 +/- 0.12 | as solved, from 1.1 times off |
-| turn, 35 bets | 3.50 +/- 0.54 | 2.43 +/- 0.79 | 1.26 +/- 0.26 | 1.43 +/- 0.30 |
+| Street | rounded at random (before) | nearest size | solved at its size |
+|---|---|---|---|
+| river, 137 bets | 3.45 +/- 0.25 | 1.83 +/- 0.28 | 0.55 +/- 0.12 |
+| turn, 35 bets | 3.50 +/- 0.54 | 2.43 +/- 0.79 | 1.26 +/- 0.26 |
 
-Flops use the same rule but were not measured. It can take one more solve in a decision,
-a few seconds on the flop and turn.
+This judged only what follows the bet, for the hands that make it in equilibrium. That is too
+kind, as the next test shows.
+
+**Answering bets.** Until 29 December 2026 the bot solved the street again after every bet, for
+the hands that bet. In such a solve those hands are fixed: they do not change with our
+answer, so folding too much costs nothing there. A real bettor can bluff more. 4,700 hands
+against Slumbot showed it: as big blind the bot folded 55% to half-pot bets on the turn and
+75% to pot-size ones, where 33% and 50% already pay for a pure bluff. Now a bet is answered
+from the solution in which the bettor could still choose between betting and not
+(`respond=false` plays the old way). What a bettor wins who knows our answers and chooses freely
+on that street, in percent of the pot (`results/answering_bets.txt`, one standard error):
+
+| Street | solved again after the bet | now |
+|---|---|---|
+| river, 70 spots | 30.2 +/- 1.5 | 0.8 +/- 0.1 |
+| turn, 12 spots | 26.2 +/- 3.6 | 1.1 +/- 0.3 |
+| flop, 6 spots | 11.2 +/- 3.7 | 0.8 +/- 0.3 |
+
+Matches between copies of the bot do not show such a fault, because neither copy bluffs more
+than the solution does. Against weak players nothing is lost: `exploit` against CallingStation,
+Maniac, Nit and TAG heads-up, 3,000 hands each on the same deals with quick solves, changed by
+-0.4 +/- 19.0 bb/100 on average, with 40% fewer solves.
 
 Against the bots that solve live, `lbr` found no clear win: the results are consistent
-with zero, but also with a loss of up to about 17 bb/100. The same attack takes 155
-from a crippled solver, so it does find large holes. A stronger attack could still
-find more.
+with zero, but also with a loss of up to about 17 bb/100. It missed the fault above: it took the
+bot's answers from the solution before the bet, and the bot was playing others. The same
+attack takes 155 from a crippled solver, so it does find large holes. A stronger attack could
+still find more.
 
 **Other experiments.** Recalibrating the 100bb preflop model with twice the
 flops: two independent runs disagreed on 25-31% of hands, worth about

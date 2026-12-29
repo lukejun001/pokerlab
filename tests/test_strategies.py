@@ -73,7 +73,7 @@ def test_flops_can_be_played_out(monkeypatch):
     seen, build = [], deepflop.DeepFlopSolver.__init__
     monkeypatch.setattr(deepflop.DeepFlopSolver, "__init__",
                         lambda self, *a, **k: (build(self, *a, **k), seen.append(len(self.turns)))[0])
-    strategy, _ = heads_up("gto", "CallingStation", 6, deep_flop=[4, 2, 6], turn_lookahead=False, postflop_iterations=20)
+    strategy, _ = heads_up("gto", "CallingStation", 9, deep_flop=[4, 2, 6], turn_lookahead=False, postflop_iterations=20)
     assert len(seen) > 2 and set(seen) == {4}
     assert strategy.stats["fallback_hands"] == 0, strategy.last_error
 
@@ -229,17 +229,17 @@ def test_gto_solves_heads_up_pots_at_a_full_table():
         "postflop_iterations": 15, "flop_samples": 8}})
     s = hero.strategy
     checked = []
-    original = s._street_state
+    original = s._to_action
 
-    def state(history, upto, obs):
-        out = original(history, upto, obs)
-        if upto == len(history):
+    def to_action(obs, label, amount, preflop, **more):
+        if not preflop:
+            out = s._street_state(obs.history, len(obs.history), obs)
             checked.append(abs(out["pot"] + sum(out["bets"]) - obs.pot))
             me = s.post_player[obs.seat]
             checked.append(abs(out["behind"][me] - obs.stack))
-        return out
+        return original(obs, label, amount, preflop, **more)
 
-    s._street_state = state
+    s._to_action = to_action
     agents = {0: hero, **{k: create_agent("CallingStation" if k % 2 else "TAG", f"v{k}", k) for k in range(1, 6)}}
     for hand in range(60):
         play_hand(agents=agents, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), 5000),
@@ -441,4 +441,32 @@ def test_odd_bets_after_the_flop_are_read_at_their_own_size():
     stats = hero.strategy.stats
     assert stats["fallback_hands"] == 0, hero.strategy.last_error
     assert stats["exact_sizes"] > 5 and stats["translated"] == 0
-    assert len(read) > 15 and 1 / 1.45 < min(read) and max(read) < 1.45
+    assert len(read) > 15 and 1 / 1.15 < min(read) and max(read) < 1.4  # above 1.15: nearly all-in
+    assert stats["answered"] > 5  # and answered from the same solution
+
+
+def test_a_bettor_who_bluffs_more_gains_nothing_against_our_answers():
+    """Solved again after a bet, for the hands that bet, folding too much looks free; the bettor then bets more hands."""
+    from pokerlab.engine.cards import parse_cards
+    from pokerlab.solver.postflop import solve_spot
+    from pokerlab.solver.preflop import CLASSES, solve_preflop
+    from pokerlab.solver.ranges import expand_classes
+    from pokerlab.solver.street import DECISION, Sizing
+
+    board = parse_cards("Ks8d5h2cJd")
+    ranges = tuple(expand_classes(dict(zip(CLASSES, solve_preflop(100, iterations=200).range_after([], p)))) for p in (0, 1))
+    street = solve_spot(board, ranges, 1000.0, (0.0, 0.0), (4000.0, 4000.0), 0, Sizing(), 100.0, iterations=300)
+    solver, tree = street.solver, street.tree
+    settled = solver.best_response_values()[0]
+    again = {}
+    for label, node in zip(tree.nodes[0].actions, tree.nodes[0].children):
+        if label.startswith("bet"):
+            size = max(tree.nodes[node].bets)
+            bettors = ranges[0] * street.full_strategy(0)[tree.nodes[0].actions.index(label)]
+            fixed = solve_spot(board, (bettors, ranges[1]), 1000.0, (size, 0.0), (4000.0 - size, 4000.0), 1, Sizing(), 100.0,
+                               raises=1, last_raise=size, iterations=300)
+            assert tree.nodes[node].kind == DECISION and fixed.tree.nodes[0].actions == tree.nodes[node].actions
+            again[node] = (1.0, fixed.full_strategy(0)[:, street.combos[1]])
+    assert solver.exploitability() < 10  # one percent of the pot: the answers we give now
+    solver.locks.update(again)
+    assert solver.best_response_values()[0] - settled > 50
