@@ -745,6 +745,10 @@ Solving at the table and reading opponents beats the stored strategy they start 
 too small to rank the table sizes. Closing the hole in the answers to bets cost nothing
 measurable here and took about 23% less computing.
 
+With six players and other stacks (3,600 hands each, played to see whether solving live does
+harm there): +2.2 +/- 11.5 at 45bb and +29.5 +/- 40.3 at 200bb. No sign of harm, and no proof
+of a gain. Both are from before the change in "Answering bets".
+
 The blueprint (13 MB) is in the repository. This trains another one, played
 with `blueprint?exploit=true&path=results/my_blueprint.npz`; three hours on two
 cores gave about 160 million deals:
