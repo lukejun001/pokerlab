@@ -727,24 +727,23 @@ sizes have not been measured this way. All other six-handed results in
 this section are from before this change, except the next one; `exploit?multiway=0`
 still plays that way.
 
-**Against the stored blueprint.** One `exploit` against a table full of `blueprint`, with the
-version of 28 December 2026: 600 deals per table size, each played once from every seat (100bb,
-no rake, luck-adjusted, new opponents every 10 deals; `experiments/exploit-3-to-6.json`):
+**Against the stored blueprint.** One `exploit` against a table full of `blueprint`: 600 deals per
+table size, each played once from every seat (100bb, no rake, luck-adjusted, new opponents every 10
+deals; `experiments/exploit-3-to-6.json`). First the version of 28 December 2026, then on the same
+deals the one of 29 December, which answers bets from the solution the bettor chose in (see
+"Answering bets" below):
 
-| players | `exploit`, bb/100 | hands |
-|---|---|---|
-| 3 | +11.9 +/- 33.4 | 1,800 |
-| 4 | **+42.0 +/- 29.6** | 2,400 |
-| 5 | +22.5 +/- 23.3 | 3,000 |
-| 6 | +9.9 +/- 16.4 | 3,600 |
-| average of the four | **+21.6 +/- 13.2** | 10,800 |
+| players | 28 December, bb/100 | 29 December, bb/100 | change | hands |
+|---|---|---|---|---|
+| 3 | +11.9 +/- 33.4 | +19.6 +/- 28.0 | +7.7 +/- 25.3 | 1,800 |
+| 4 | **+42.0 +/- 29.6** | **+31.8 +/- 25.8** | -10.2 +/- 14.7 | 2,400 |
+| 5 | +22.5 +/- 23.3 | **+24.5 +/- 21.8** | +2.0 +/- 11.4 | 3,000 |
+| 6 | +9.9 +/- 16.4 | +11.3 +/- 16.2 | +1.4 +/- 7.4 | 3,600 |
+| average of the four | **+21.6 +/- 13.2** | **+21.8 +/- 11.7** | +0.2 +/- 8.0 | 10,800 |
 
-Solving at the table and reading opponents beats the stored strategy they start from. On its
-own only the table of four is clear, and the match is too small to rank the table sizes.
-
-With six players and other stacks (3,600 hands each, played to see whether solving live does
-harm there): +2.2 +/- 11.5 at 45bb and +29.5 +/- 40.3 at 200bb. No sign of harm, and no proof
-of a gain. All of these are from before the change in "Answering bets".
+Solving at the table and reading opponents beats the stored strategy they start from. The match is
+too small to rank the table sizes. Closing the hole in the answers to bets cost nothing
+measurable here and took about 23% less computing.
 
 The blueprint (13 MB) is in the repository. This trains another one, played
 with `blueprint?exploit=true&path=results/my_blueprint.npz`; three hours on two
@@ -867,7 +866,7 @@ About 2.1 of this comes from the turn play itself and remains with the best rive
 step from the flop to the turn still takes the ranges for granted; it has not been measured.
 
 Against the bots that solve live, `lbr` found no clear win: the results are consistent
-with zero, but also with a loss of up to about 17 bb/100. It missed the fault above: it took the
+with zero, but also with a loss of up to about 17 bb/100. It missed the folding fault above: it took the
 bot's answers from the solution before the bet, and the bot was playing others. The same
 attack takes 155 from a crippled solver, so it does find large holes. A stronger attack could
 still find more.
