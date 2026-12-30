@@ -874,8 +874,15 @@ the turn, with 12 river cards and one standard error (`results/between_streets`)
 | 6 spots, where five versions were compared | 6.4 +/- 1.3 | 2.8 +/- 0.4 |
 | 8 new spots, only these two | 6.7 +/- 1.7 | 2.8 +/- 0.2 |
 
-About 2.1 of this comes from the turn play itself and remains with the best river play there is. The
-step from the flop to the turn still takes the ranges for granted; it has not been measured.
+About 2.1 of this comes from the turn play itself and remains with the best river play there is.
+
+The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
+of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
+Nothing tried so far is better. The gate needs to know what a hand was worth on this turn card,
+and the flop solve knows that for 16 of the 49 cards at most, and roughly; with the best guesses
+found it changed nothing (1.9), and playing those guesses themselves was worse (3.4 and 7.9). Allowing for 5% of every
+other hand came out 0.36 +/- 0.24 lower, not enough to change the bot. So the turn is still solved with
+the expected ranges.
 
 This safety may have a price against weak players, who do not play such tricks: `exploit` with the
 gate minus without it, 3,000 hands each on the same deals with quick solves
