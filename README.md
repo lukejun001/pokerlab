@@ -637,6 +637,10 @@ The same match with the version of 28 December 2026, 5,000 hands fixed beforehan
 out, raw -34 +/- 53, winnings minus baseline +11 +/- 48. No clear difference from Slumbot. That
 version still folded too much to bets after the flop (see "Answering bets").
 
+With that fixed, another 5,000 hands fixed beforehand (`results/slumbot_v7`): **+1 +/- 36**, raw
++11 +/- 53, winnings minus baseline +22 +/- 45. Level with Slumbot as far as 5,000 hands can tell.
+The change from the match before, +23 +/- 54, is not significant on its own.
+
 **Six-handed results** (100bb, no rake, duplicate, luck-adjusted). Against TAG,
 LAG, CallingStation, Balanced and LoosePassive, as the difference from
 `EquityStrategy` on the same deals:
@@ -835,6 +839,10 @@ on that street, in percent of the pot (`results/answering_bets.txt`, one standar
 | river, 70 spots | 30.2 +/- 1.5 | 0.8 +/- 0.1 |
 | turn, 12 spots | 26.2 +/- 3.6 | 1.1 +/- 0.3 |
 | flop, 6 spots | 11.2 +/- 3.7 | 0.8 +/- 0.3 |
+
+In the next 5,000 hands against Slumbot the big blind's folds to pot-size bets on the turn went from
+72% to 54%, to half-pot bets on the river from 59% to 48% and on the turn from 55% to 52% (each
++/- 3 to 5, one standard error). On the flop they stayed at 54%.
 
 Matches between copies of the bot do not show such a fault, because neither copy bluffs more
 than the solution does. Against weak players nothing is lost: `exploit` against CallingStation,
