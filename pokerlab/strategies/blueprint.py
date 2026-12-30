@@ -451,7 +451,7 @@ class BlueprintStrategy(Strategy):
         edges = list(self.blueprint.edges(line.node))
         if self.style:
             kind = (line.node, hand_class(obs.hole_cards) if obs.street == Street.PREFLOP else int(bucket))
-            odds = self.style.pick(self.style.sharper(dict(zip(edges, probs.tolist()))), kind, self.rng)
+            odds = self.style.settled(self.style.sharper(dict(zip(edges, probs.tolist()))), kind)
             probs = np.array([odds.get(e, 0.0) for e in edges])
         edge = self.rng.choices(edges, weights=probs.tolist())[0]
 

@@ -11,7 +11,7 @@ from pokerlab.engine.game import play_hand
 from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.solver.postflop import solve_spot
-from pokerlab.solver.ranges import _strengths, card_mask
+from pokerlab.solver.ranges import COMBOS, _strengths, card_mask
 from pokerlab.solver.safe import against_balanced, lean, worst
 from pokerlab.solver.street import DECISION, Sizing
 from pokerlab.strategies.adaptive import SKILL, human_style, pointless
@@ -94,33 +94,6 @@ def test_no_river_bet_that_only_better_hands_call():
     assert pointless(solution, 0, combo) == bets[1:]  # a bet that worse hands call is fine again
 
 
-def refined(probs, values, at=0, style=None):
-    """The rules applied to made-up odds and values at a flop decision with a pot of 1000."""
-    from types import SimpleNamespace
-
-    strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
-    strategy.big_blind = 100.0
-    solution = spot("Kd8h4c", iterations=2, deep=(2, 1))
-    return strategy._refine(SimpleNamespace(street=1, hole_cards=(0, 1)), solution, at, probs, values)
-
-
-def test_leftovers_are_dropped_but_never_because_of_an_action_nobody_plays():
-    # Betting is 50 chips worse than checking, which the solution prefers: a leftover.
-    assert refined({"check": 0.94, "bet:330": 0.06}, {"check": 300.0, "bet:330": 250.0}) == {"check": 1.0, "bet:330": 0.0}
-    # The same gap the other way round: the bet looks better, but the solution hardly ever makes it.
-    odds = {"check": 0.97, "bet:330": 0.03}
-    assert refined(odds, {"check": 300.0, "bet:330": 900.0}) == pytest.approx(odds)
-    close = {"check": 0.6, "bet:330": 0.4}  # a real mix is left alone
-    assert refined(close, {"check": 300.0, "bet:330": 296.0}) == pytest.approx(close)
-
-
-def test_a_style_is_not_drawn_to_actions_the_solution_does_not_play():
-    odds = {"check": 0.97, "bet:330": 0.03}
-    style = human_style("casual", 3)
-    style.habits = {}
-    assert style.adjust(odds, {"check": 300.0, "bet:330": 900.0}, 1000.0, {})["bet:330"] < 0.15
-
-
 def test_a_read_on_the_hands_does_not_become_the_truth():
     """What we think the opponent holds is used for leaning; the balanced picture and the limit keep the hands it should hold."""
     from pokerlab.solver.safe import plans, twin
@@ -137,17 +110,109 @@ def test_a_read_on_the_hands_does_not_become_the_truth():
         assert worst(solution.solver, 0) - before <= limit + 0.5
 
 
+def refined(probs, values, balanced=None, style=None):
+    """The rules applied to made-up odds and values at a flop decision with a pot of 1000; ``balanced``: values without the read we have."""
+    from types import SimpleNamespace
+
+    strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
+    strategy.big_blind, strategy._own = 100.0, 0
+    solution = spot("Kd8h4c", iterations=2, deep=(2, 1))
+    if balanced is not None:
+        lean(solution.solver, 0, folds_too_much(solution, 1), 8, 20.0)
+        strategy._spot_values = lambda *_: balanced
+    return strategy._refine(SimpleNamespace(street=1, hole_cards=(0, 1)), solution, 0, probs, values)
+
+
+def test_the_rules_drop_leftovers_and_leave_the_mix_alone():
+    odds, worth = {"check": 0.96, "bet:330": 0.04}, {"check": 300.0, "bet:330": 250.0}
+    assert refined(odds, worth) == odds  # no read: the solution as it is
+    assert refined(odds, worth, worth) == {"check": 1.0, "bet:330": 0.0}
+    assert refined(odds, worth, {"check": 300.0, "bet:330": 310.0}) == odds  # worse against this opponent only
+    assert refined(odds, {"check": 300.0, "bet:330": 900.0}, worth) == odds
+    often = {"check": 0.8, "bet:330": 0.2}  # what it plays often protects the rest, whatever it seems to be worth
+    assert refined(often, worth, worth) == often
+
+
+@pytest.mark.parametrize("style", [None, "pro"])
+def test_a_pointless_bet_is_not_made_even_if_it_is_all_the_solution_wants(style, monkeypatch):
+    from types import SimpleNamespace
+
+    strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
+    strategy.big_blind, solution = 100.0, spot("Kd8h4c2s9s", iterations=5)
+    lean(solution.solver, 0, folds_too_much(solution, 1), 8, 20.0)
+    strategy._own = combo = int(solution.combos[0][0])
+    actions = solution.tree.nodes[0].actions
+    monkeypatch.setattr("pokerlab.strategies.adaptive.pointless", lambda *_: [a for a in actions if a != "check"])
+    odds = {a: float(a == actions[-1]) for a in actions}
+    new = strategy._refine(SimpleNamespace(street=3, hole_cards=COMBOS[combo]), solution, 0, odds, dict.fromkeys(actions, 100.0))
+    assert new["check"] == 1 and sum(new.values()) == 1 and strategy.stats["ruled_out"] == 1
+
+
+@pytest.mark.parametrize("style, most", [(None, 10.0), ("pro", 50.0)])
+def test_knowing_the_rules_and_the_habits_is_worth_little(style, most):
+    """A perfect opponent who knows what every hand of ours does after the rules, and a pro's habits, wins hardly more than without them
+    (chips; the pot is 1000)."""
+    from types import SimpleNamespace
+
+    strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
+    strategy.big_blind = 100.0
+    solution = spot("Kd8h4c2s9s", iterations=100)
+    solver, locks, moved = solution.solver, {}, 0.0
+    lean(solver, 0, folds_too_much(solution, 1), 100, 20.0)
+    with against_balanced(solver, 0):
+        before = worst(solver, 0)
+    for at, node in enumerate(solution.tree.nodes):
+        if node.kind != DECISION or node.player != 0:
+            continue
+        sigma, rows = solver.average_strategy(at), []
+        for k, combo in enumerate(solution.combos[0]):
+            strategy._own = int(combo)
+            new = strategy._refine(SimpleNamespace(street=3, hole_cards=COMBOS[combo]), solution, at, dict(zip(node.actions, sigma[:, k])),
+                                   strategy._spot_values(solution, int(combo), at))
+            rows.append([new[a] for a in node.actions])
+        locks[at] = (1.0, np.array(rows).T)
+        moved += np.abs(locks[at][1] - sigma).sum()
+    assert moved > 0
+    with against_balanced(solver, 0):
+        solver.locks = locks
+        assert worst(solver, 0) - before < most
+
+
+def test_a_style_is_not_drawn_to_actions_the_solution_does_not_play():
+    odds = {"check": 0.97, "bet:330": 0.03}
+    style = human_style("casual", 3)
+    style.habits = {}
+    out, cost = style.adjust(odds, {"check": 300.0, "bet:330": 900.0}, 1000.0, {})
+    assert out["bet:330"] < 0.15 and cost == pytest.approx(0)
+
+
+def test_a_style_is_no_way_around_the_limit():
+    """Slips go to what is close to the best against the opponent we think we have and against a balanced one."""
+    odds, here, balanced = {"check": 0.5, "bet:330": 0.5}, {"check": 300.0, "bet:330": 400.0}, {"check": 330.0, "bet:330": 300.0}
+    style = human_style("casual", 3)
+    style.habits, style.sharpen, style.slips = {}, 1.0, 0.01
+    for first, second in ((here, balanced), (balanced, here)):
+        out, _ = style.adjust(odds, first, 1000.0, {}, second)
+        assert out["bet:330"] > 0.5  # 3% of the pot worse against a balanced opponent, checking 10% worse against this one
+    out, _ = style.adjust(odds, {"check": 0.0, "bet:330": 1e6}, 1.0, {}, {"check": 1e6, "bet:330": 0.0})  # as far apart as can be
+    assert sum(out.values()) == pytest.approx(1)
+    style.budget = 0.001  # and never at more than the budget against either
+    style.habits = {"raise": 3.0}
+    out, _ = style.adjust(odds, here, 1000.0, {"bet:330": ["raise"]}, balanced)
+    assert out["bet:330"] > 0.5 and sum((odds[a] - out[a]) * balanced[a] for a in odds) <= 1.0 + 1e-9
+
+
 def test_a_style_stays_within_its_budget_and_has_habits():
     rng = random.Random(4)
     for skill, (budget, *_) in SKILL.items():
         style, spent = human_style(skill, "someone"), 0.0
-        for _ in range(300):
+        for n in range(300):
             odds = [rng.random() for _ in range(3)]
             probs = {a: x / sum(odds) for a, x in zip(("fold", "call", "raise"), odds)}
             values = {a: rng.uniform(-60, 60) for a in probs}
-            out = style.adjust(probs, values, 100.0, {"fold": ["big_fold"], "call": [], "raise": ["raise", "river_bluff"]})
+            out, cost = style.adjust(probs, values, 100.0, {"fold": ["big_fold"], "call": [], "raise": ["raise", "river_bluff"]}, kind=(n,))
             top = max(v for a, v in values.items() if probs[a] >= 0.1)
-            cost = sum((probs[a] - out[a]) * min(values[a], top) for a in probs)
+            assert cost == pytest.approx(sum((probs[a] - out[a]) * min(values[a], top) for a in probs))
             assert sum(out.values()) == pytest.approx(1) and min(out.values()) >= 0 and cost <= budget * 100 + 1e-9
             spent += abs(out["raise"] - probs["raise"])
         assert spent > 0
@@ -156,9 +221,9 @@ def test_a_style_stays_within_its_budget_and_has_habits():
     always = human_style("casual", 1)
     always.routine = 1.0
     even = {"check": 0.5, "bet:300": 0.5}
-    first = always.pick(even, (3, "medium"), rng)
-    assert len(first) == 1 and all(always.pick(even, (3, "medium"), rng) == first for _ in range(20))
-    assert {tuple(always.pick(even, (3, k), rng)) for k in range(30)} == {("check",), ("bet:300",)}
+    usual = [always.settled(even, (3, k)) for k in range(30)]
+    assert usual == [always.settled(even, (3, k)) for k in range(30)] and all(set(u.values()) == {0.0, 1.0} for u in usual)
+    assert {max(u, key=u.get) for u in usual} == set(even)
     assert [always.round_chips(x, 100) for x in (237, 1130, 2260, 15260)] == [250, 1150, 2300, 15500]
 
 
@@ -184,7 +249,7 @@ def play(strategy, villain, hands, players=2, params=None, seed=5):
 
 
 def test_without_a_convincing_read_it_is_the_gto_strategy():
-    adaptive, a = play("adaptive", "TAG", 6, params={"slack": 1e9, "convinced": 1.1})
+    adaptive, a = play("adaptive", "TAG", 6, params={"convinced": 1.1})
     _, b = play("gto", "TAG", 6)
     assert a == b and adaptive.stats["leaned"] == 0
 

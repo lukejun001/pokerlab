@@ -1,18 +1,23 @@
 """GTO first; reads on top, inside limits that do not depend on the read.
 
-``AdaptiveStrategy`` plays the GTO solution against everybody it has no convincing read on: the record of an opponent
-must say with at least ``convinced`` that it does not play like a balanced player (``exploit.belief``). Then every solve
-goes on with the opponent locked to the picture its record paints, and we lean toward the answer. What it never does,
-however sure the read:
+``AdaptiveStrategy`` plays the GTO solution, untouched, against everybody it has no convincing read on: the record of an
+opponent must say with at least ``convinced`` that it does not play like a balanced player (``exploit.belief``). Then every
+solve goes on with the opponent locked to the picture its record paints, and we lean toward the answer. What it never does
+when it leans, however sure the read:
 
 * **Risk more than ``risk`` of the pot.** An opponent who knew exactly how we adjusted could win at most that much more on
   this street than from our balanced play (``solver.safe``). Before the flop the limit is ``preflop_risk`` big blinds a hand.
-* **Make a play that is worse either way.** An action is dropped if one the solution plays more often beats it by more than
-  ``slack`` of the pot, both against a balanced opponent and against the opponent we think we have. (More often, because the
-  solver hardly works out what follows actions it does not play: what they seem to be worth proves nothing.)
-* **Bet the river for nothing.** A bet or raise that hardly any worse hand calls and hardly any better hand folds to
-  is a check (or a call). Before the river such a bet can still be right, because worse hands fold that could improve.
+* **Bet the river for nothing.** A bet or raise that hardly any worse hand of a balanced opponent calls and hardly any better
+  one folds to is a check (or a call). What only our read of the opponent makes pointless, like bluffing somebody who never folds,
+  is a matter of leaning, within the limit: read as a rule it would stop all bluffs, and cost 3% of the pot if the read is wrong.
+  Before the river such a bet can still be right, because worse hands fold that could improve.
+* **Play a leftover.** An action it would take at most ``LEFTOVER`` of the time is dropped if one it plays more often beats it
+  by more than ``slack`` of the pot, both against a balanced opponent and against the opponent we think we have.
 * **Fold for free.** There is no such action in the solver's trees.
+
+These rules stay away from the solution itself, and from plays it makes often. A balanced strategy mixes plays that are worth
+nearly the same, and which ones it mixes is what protects it. Always dropping the one that looks 1% of the pot worse gave an
+opponent who knows the rule 3.4% of the pot on average and up to 15%; dropping leftovers gives 0.1%.
 
 ``style`` makes it play like a person instead of a machine (``HumanStyle``): ``pro``, ``regular`` or ``casual``.
 With three to six players the stored blueprint plays before the flop, without reads; the rest applies to pots that are
@@ -41,6 +46,7 @@ from pokerlab.strategies.gto import GTOStrategy
 
 RAISING = ("bet", "raise", "allin")
 PLAYED = 0.1  # an action the solution plays at least this often has a value to go by
+LEFTOVER = 0.05  # one it plays at most this often can go without unbalancing the rest
 
 
 def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> list[str]:
@@ -76,35 +82,56 @@ def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> l
 class HumanStyle:
     """Plays like a person: one clear choice where the solver mixes, small slips that rarely cost much, habits, round bets.
 
-    ``budget`` caps what all of this may cost at one decision, as a share of the pot and measured against a balanced
-    opponent. ``sharpen``: how strongly the likeliest action is preferred. ``slips``: a slip is as likely as its price
-    is small, on this scale (share of the pot). ``routine``: how often it does the same with the same kind of hand in the
-    same kind of spot. ``habits``: log odds added to an action in a kind of situation (``HABITS``)."""
+    ``budget`` caps what all of this may cost at one decision on average, as a share of the pot, both against the opponent we
+    think we have and against a balanced one. ``sharpen``: how strongly the likeliest action is preferred. ``drift``: how often it
+    just takes something that looks about as good as the best; it is as likely as its price is small, on the scale of ``slips``
+    (share of the pot). ``routine``: how often it does the same with the same kind of hand in the same kind of spot, and ``sees``
+    how finely it tells hands apart for that: its exact ``cards``, only their ``class`` (AKs), or just their ``strength``.
+    ``habits``: log odds added to an action in a kind of situation (``HABITS``).
+
+    A budget says nothing about what an opponent wins who knows all of this by heart, and that is much more. Groups of hands
+    that all do the same are what it lives on. ``pro`` gives it about 0.5% of the pot a street (2 to 3% together with a read,
+    of which 1% is the read), ``regular`` 2 to 8%, ``casual`` over 10%. Nobody knows an opponent that well, but the better
+    player is also the harder one to read."""
 
     budget: float
-    sharpen: float = 1.5
-    slips: float = 0.02
-    routine: float = 0.6
+    sharpen: float = 1.0
+    slips: float = 0.01
+    routine: float = 0.2
     habits: dict[str, float] = field(default_factory=dict)
     seed: int | str = 0
+    sees: str = "cards"
+    drift: float = 0.05
 
-    def adjust(self, probs: dict[str, float], values: dict[str, float], pot: float, tags: dict[str, list[str]]) -> dict[str, float]:
-        """New odds for the actions. ``values`` in chips against a balanced opponent; ``tags``: habits that concern each action."""
+    def adjust(self, probs: dict[str, float], values: dict[str, float], pot: float, tags: dict[str, list[str]],
+               safe: dict[str, float] | None = None, kind: tuple | None = None) -> tuple[dict[str, float], float]:
+        """New odds for the actions, and what they cost on average in chips.
+
+        ``values`` in chips against the opponent we think we have, ``safe`` against a balanced one: the budget holds for both.
+        ``tags``: habits that concern each action. ``kind``: hand and spot, for the routine."""
         total = sum(probs.values())
         base = {a: max(p, 0.0) / total for a, p in probs.items()}
         if len(base) < 2 or not values:
-            return base
-        top = max(v for a, v in values.items() if base[a] >= min(PLAYED, max(base.values())))
-        values = {a: min(v, top) for a, v in values.items()}  # nobody is drawn to an action by a value that was never worked out
-        near = {a: math.exp((values[a] - top) / max(self.slips * pot, 1e-9)) for a in base}
+            return base, 0.0
+        values, *others = (self._worked_out(base, v) for v in (values, safe) if v)
+        behind = {a: max(max(v.values()) - v[a] for v in (values, *others)) for a in base}
+        near = {a: math.exp((min(behind.values()) - x) / max(self.slips * pot, 1e-9)) for a, x in behind.items()}
         scale = sum(near.values())
-        wish = {a: (0.85 * base[a] ** self.sharpen + 0.15 * near[a] / scale) * math.exp(sum(self.habits.get(t, 0.0) for t in tags.get(a, ())))
+        wish = {a: ((1 - self.drift) * base[a] ** self.sharpen + self.drift * near[a] / scale) * math.exp(sum(self.habits.get(t, 0.0) for t in tags.get(a, ())))
                 for a in base}
         total = sum(wish.values())
         wish = {a: w / total for a, w in wish.items()}
-        cost = sum((base[a] - wish[a]) * values[a] for a in base)
-        share = 1.0 if cost <= self.budget * pot else self.budget * pot / cost
-        return {a: (1 - share) * base[a] + share * wish[a] for a in base}
+        if kind is not None:
+            wish = self.settled(wish, kind)
+        cost, *more = (sum((base[a] - wish[a]) * v[a] for a in base) for v in (values, *others))
+        share = min([1.0, *(self.budget * pot / c for c in (cost, *more) if c > self.budget * pot)])
+        return {a: (1 - share) * base[a] + share * wish[a] for a in base}, share * cost
+
+    @staticmethod
+    def _worked_out(base: dict[str, float], values: dict[str, float]) -> dict[str, float]:
+        """Nobody is drawn to an action by a value that was never worked out: at most the best one really played."""
+        top = max(v for a, v in values.items() if a in base and base[a] >= min(PLAYED, max(base.values())))
+        return {a: min(values[a], top) for a in base}
 
     def sharper(self, probs: dict) -> dict:
         """The likelier actions still likelier, where nothing says what they are worth."""
@@ -112,16 +139,15 @@ class HumanStyle:
         total = sum(wish.values()) or 1.0
         return {a: w / total for a, w in wish.items()}
 
-    def pick(self, probs: dict[str, float], kind: tuple, rng: random.Random) -> dict[str, float]:
-        """With chance ``routine`` the choice this player always makes with this kind of hand in this kind of spot, for certain."""
-        if rng.random() >= self.routine:
-            return probs
-        u, acc = random.Random(zlib.crc32(repr((self.seed, kind)).encode())).random(), 0.0
+    def settled(self, probs: dict, kind: tuple) -> dict:
+        """The odds of a player who, ``routine`` of the time, makes its usual choice with this kind of hand in this kind of spot."""
+        u, acc, usual = random.Random(zlib.crc32(repr((self.seed, kind)).encode())).random(), 0.0, max(probs, key=probs.get)
         for a, p in probs.items():
             acc += p
             if u < acc:
-                return {a: 1.0}
-        return probs
+                usual = a
+                break
+        return {a: (1 - self.routine) * p + self.routine * (a == usual) for a, p in probs.items()}
 
     @staticmethod
     def round_chips(amount: float, big_blind: float) -> int:
@@ -131,10 +157,10 @@ class HumanStyle:
 
 
 HABITS = ("river_bluff", "big_fold", "small_call", "raise", "barrel", "open")
-SKILL = {  # budget per decision (share of the pot), spread of the habits, sharpen, slips, routine
-    "pro": (0.002, 0.15, 1.3, 0.01, 0.6),
-    "regular": (0.01, 0.4, 1.8, 0.03, 0.75),
-    "casual": (0.04, 0.9, 2.5, 0.08, 0.85),
+SKILL = {  # budget per decision (share of the pot), spread of the habits, sharpen, slips, routine, what it goes by, drift
+    "pro": (0.002, 0.15, 1.0, 0.01, 0.2, "cards", 0.05),
+    "regular": (0.01, 0.4, 1.8, 0.03, 0.6, "class", 0.15),
+    "casual": (0.04, 0.9, 2.5, 0.08, 0.85, "strength", 0.15),
 }
 # What people tend to do whoever they are: bluff too little on the river, fold too much to big bets, call small ones, raise too little.
 TENDENCY = {"river_bluff": -1.0, "big_fold": 0.7, "small_call": 0.7, "raise": -0.7, "barrel": -0.3, "open": 0.0}
@@ -144,9 +170,9 @@ def human_style(skill: str, seed: int | str = 0) -> HumanStyle:
     """A player of this skill with habits of its own (the seed decides which)."""
     if skill not in SKILL:
         raise ValueError(f"unknown style {skill!r}; choose from {sorted(SKILL)}")
-    budget, spread, sharpen, slips, routine = SKILL[skill]
+    budget, spread, sharpen, slips, routine, sees, drift = SKILL[skill]
     rng = random.Random(f"habits-{seed}")
-    return HumanStyle(budget, sharpen, slips, routine, {h: spread * (TENDENCY[h] + rng.gauss(0, 1)) for h in HABITS}, seed)
+    return HumanStyle(budget, sharpen, slips, routine, {h: spread * (TENDENCY[h] + rng.gauss(0, 1)) for h in HABITS}, seed, sees, drift)
 
 
 class AdaptiveStrategy(ExploitStrategy):
@@ -240,58 +266,62 @@ class AdaptiveStrategy(ExploitStrategy):
     # --- fundamentals and style ------------------------------------------------------
 
     def _refine(self, obs, spot, at: int, probs: dict[str, float], values: dict[str, float]) -> dict[str, float]:
-        """The odds of our actions after the rules no read can switch off, and in this player's style."""
+        """The odds of our actions: as solved without a read; with one, after the rules no read can switch off. Then our style."""
         if not values or len(probs) < 2:
             return probs
         preflop = obs.street == Street.PREFLOP
         node = spot.tree.nodes[at]
         scale = self.scale if preflop else 1.0
         pot = (spot.tree.pot + sum(node.bets)) * scale
-        balanced = values
+        balanced = None  # what our actions are worth against a balanced opponent, if we have a read
+        bad: set[str] = set()
         if preflop and getattr(spot, "unread", None) is not None:
             self.preflop, read = spot.unread, self.preflop
             balanced = self._preflop_values(hand_class(obs.hole_cards))
             self.preflop = read
-        elif getattr(spot.solver, "balanced", None) is not None:
+        elif not preflop and getattr(spot.solver, "balanced", None) is not None:
             with against_balanced(spot.solver, node.player):
                 balanced = self._spot_values(spot, self._own, at) or values
-        bad = set(pointless(spot, at, self._own)) if obs.street == Street.RIVER else set()
-        fair = [a for a in probs if a not in bad]  # never empty: checking, calling and folding are not bets
-        bad |= {a for a in fair for b in fair
-                if probs[b] >= max(probs[a], PLAYED)
-                and values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
-        kept = {a: p for a, p in probs.items() if a not in bad}
-        if sum(kept.values()) <= 1e-9:  # everything it would have done is ruled out: the best of the rest
-            best = max((a for a in probs if a not in bad), key=lambda a: min(values[a], balanced[a]))
-            kept = {best: 1.0}
-        dropped = 1 - sum(kept.values()) / max(sum(probs.values()), 1e-12)
-        if dropped > 1e-9:
-            self.stats["ruled_out"] += dropped
-        total = sum(kept.values())
-        out = {a: kept.get(a, 0.0) / total for a in probs}
-        return self._in_style(obs, node, out, balanced, pot, bad) if self.style else out
+                if obs.street == Street.RIVER:
+                    bad = set(pointless(spot, at, self._own))
+        if balanced is not None:
+            fair = [a for a in probs if a not in bad]  # never empty: checking, calling and folding are not bets
+            bad |= {a for a in fair for b in fair
+                    if probs[a] <= LEFTOVER and probs[b] >= PLAYED
+                    and values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
+            kept = {a: p for a, p in probs.items() if a not in bad}
+            if sum(kept.values()) <= 1e-9:  # everything it would have done is ruled out: the best of the rest
+                best = max((a for a in probs if a not in bad), key=lambda a: min(values[a], balanced[a]))
+                kept = {best: 1.0}
+            if bad:
+                before, total = sum(probs.values()), sum(kept.values())
+                self.stats["ruled_out"] += sum(probs[a] for a in bad) / before
+                probs = {a: kept.get(a, 0.0) / total for a in probs}
+        return self._in_style(obs, node, probs, values, balanced, pot, bad) if self.style else probs
 
-    def _in_style(self, obs, node, probs, values, pot: float, bad: set) -> dict[str, float]:
+    def _in_style(self, obs, node, probs, values, balanced, pot: float, bad: set) -> dict[str, float]:
         choices = {a: p for a, p in probs.items() if a not in bad}
         to_call = max(node.bets) - node.bets[node.player]
         tags: dict[str, list[str]] = {a: [] for a in choices}
+        passive = values.get("check", values.get("call", 0.0))
         for a in choices:
             if a.startswith(RAISING):
                 tags[a].append("open" if obs.street == Street.PREFLOP else "raise" if to_call > 0 else "barrel")
-                if obs.street == Street.RIVER and values.get("check", values.get("call", 0.0)) < 0.25 * pot:
+                if obs.street == Street.RIVER and passive < 0.25 * pot:
                     tags[a].append("river_bluff")  # a hand that does not win much by itself
             elif a == "fold" and to_call >= 0.35 * pot:
                 tags[a].append("big_fold")
             elif a == "call" and 0 < to_call < 0.25 * pot:
                 tags[a].append("small_call")
-        human = self.style.adjust(choices, {a: values[a] for a in choices}, pot, tags)
-        self.stats["style_cost_bb"] += sum((probs[a] - human[a]) * values[a] for a in choices) / self.big_blind
         best = max(choices, key=lambda a: values[a])
-        hand = (hand_class(obs.hole_cards) if obs.street == Street.PREFLOP
-                else round(4 * values.get("check", values.get("call", 0.0)) / pot))  # how good, in quarters of the pot
+        if obs.street == Street.PREFLOP or self.style.sees == "class":
+            hand = hand_class(obs.hole_cards)
+        else:
+            hand = int(self._own) if self.style.sees == "cards" else round(4 * passive / pot)  # how good, in quarters of the pot
         kind = (int(obs.street), node.player, best, tuple(a.split(":")[0] for a in choices),
                 round(math.log2(max(to_call / pot, 1e-3))), hand)
-        human = self.style.pick(human, kind, self.rng)
+        human, cost = self.style.adjust(choices, values, pot, tags, balanced, kind)
+        self.stats["style_cost_bb"] += cost / self.big_blind
         return {a: human.get(a, 0.0) for a in probs}
 
     def _to_action(self, obs, label, amount, preflop, tree_call_level=0.0):
