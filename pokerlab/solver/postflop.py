@@ -114,6 +114,7 @@ class SpotSolution:
     board: tuple[int, ...] = ()
     stacks: tuple[float, float] = (0.0, 0.0)  # most each player can put in on this street
     others: bool = False  # hands too unlikely to be solved play like the average of the range, instead of never
+    given: tuple[np.ndarray, np.ndarray] | None = None  # the ranges the solve was asked for (1326 weights each)
 
     @property
     def tree(self) -> StreetTree:
@@ -149,7 +150,8 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                last_raise: float | None = None, iterations: int = 150, samples: int = 60,
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
                river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
-               keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0) -> SpotSolution:
+               keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0,
+               gate=None) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``drop`` leaves out each range's least likely hands, as many as hold this share of its weight together. (Never cut
@@ -168,13 +170,18 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
 
     ``keep`` names a player and a combo that stays however unlikely it is: the hand that is really held.
     ``others``: the hands left out play like the average of their range (``SpotSolution.others``).
+
+    ``gate`` (river only, a ``solver.gate.Gate``): hands outside a player's range that may turn up all the same.
     """
     live = card_mask(board)
     combos, ranges = [], [np.asarray(r, float) * live for r in ranges]
+    given = (ranges[0].copy(), ranges[1].copy())
     if keep and live[keep[1]]:
         r = ranges[keep[0]]
         r[keep[1]] = max(r[keep[1]], 1e-4 * r.max())
     for p, r in enumerate(ranges):
+        if gate and gate.player == p:
+            r = r + gate.extra * live
         top = r.max() if r.size else 0.0
         used = r > top * min_weight if top > 0 else live.copy()
         if drop and top > 0:
@@ -202,6 +209,11 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
 
         stacks = (bets[0] + behind[0], bets[1] + behind[1])
         solver = LeafModelSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks, leaf_model)
+    elif gate:
+        from pokerlab.solver.gate import GatedSolver
+
+        p = gate.player
+        solver = GatedSolver(tree, reach, payoffs, p, gate.extra[combos[p]], gate.worth(combos[1 - p], reach[1 - p], combos[p]))
     else:
         solver = StreetSolver(tree, reach, payoffs)
     if callable(locks):  # they depend on the solution without them
@@ -212,4 +224,4 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         solver.locks.update(locks)
     solver.iterate(iterations)
     return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]),
-                        others)
+                        others, given)

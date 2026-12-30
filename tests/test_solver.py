@@ -495,3 +495,54 @@ def test_a_raise_of_another_size_is_solved_with_what_came_before_kept():
     np.testing.assert_allclose(solution.solver.average_strategy(0), base.solver.average_strategy(0))
     limp = root.actions.index("call")
     assert with_size(base, [(0, limp)], root.children[limp], 300).limp_raises == (3.0,)
+
+
+def test_hands_that_should_not_be_there_find_nothing_on_the_river():
+    """After a turn that goes check, check, hands that should have bet are missing from the expected range. Solved without
+    them, the river pays some of them more than the turn solution did; with the gate it hardly does."""
+    from pokerlab.solver.gate import GatedSolver, river_gate
+
+    board = tuple(parse_cards("Kd8h4c2s"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.35, 1.0, 0.0) * card_mask(board) for s in (1, 2))
+    stacks = (6000.0, 6000.0)
+    turn = solve_spot(board, ranges, 1000.0, (0.0, 0.0), stacks, 0, Sizing(), 100.0, iterations=80, lookahead=True, river_cards=3)
+    checked = turn.tree.child(0, "check")
+    leaf, card = turn.tree.child(checked, "check"), int(turn.solver.cards[0])
+    after = tuple(r * turn.full_strategy(n)[0] for r, n in zip(ranges, (0, checked)))
+    gate = river_gate(turn, leaf, 1, turn.given[1], card)
+    assert river_gate(turn, checked, 1, turn.given[1], card) is None and gate.extra[ranges[1] == 0].max() == 0
+
+    def solved(gate):
+        return solve_spot((*board, card), after, 1000.0, (0.0, 0.0), stacks, 0, Sizing(), 100.0, iterations=300, gate=gate)
+
+    every = np.flatnonzero(ranges[1] * card_mask((*board, card)))
+    paid = {}
+    for name, spot in (("trusting", solved(None)), ("gated", solved(gate))):
+        ours, weights = spot.combos[0], spot.solver.ranges[0]
+        judge = StreetSolver(spot.tree, (weights, np.ones(len(every))), ComboPayoffs(ours, every, (*board, card)))
+        judge.locks.update({i: (1.0, spot.solver.average_strategy(i)) for i, n in enumerate(spot.tree.nodes)
+                            if n.kind == "decision" and n.player == 0})
+        value = judge._values(0, 1, weights, True)
+        faced = judge.payoffs.mass(1, weights)
+        promised, before, now = gate.worth(ours, weights, every), ranges[1][every], after[1][every]
+        paid[name] = (np.maximum(value - promised, 0) @ before / (faced @ before), (value - promised) @ now / (faced @ now))
+    assert isinstance(solved(gate).solver, GatedSolver)
+    # Chips a hand finds beyond what the turn solution gave it, by the whole range and by the hands we expect; the pot is 1000.
+    assert paid["trusting"][0] > 60 and paid["gated"][0] < 0.5 * paid["trusting"][0]
+    assert paid["gated"][1] < 0  # those get no more than they were promised
+
+
+def test_a_gate_nobody_or_everybody_takes():
+    from pokerlab.solver.gate import Gate
+
+    board = tuple(parse_cards("Kd8h4c2s9s"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.2, 1.0, 0.0) * card_mask(board) for s in (3, 4))
+    args = (1000.0, (0.0, 0.0), (3000.0, 3000.0), 0, Sizing(), 100.0)
+    solve = lambda theirs, gate=None: solve_spot(board, (ranges[0], theirs), *args, iterations=200, gate=gate)
+    # Leaving pays more than any river, so only the expected hands play; or nothing, so all of them do.
+    nobody = solve(ranges[1], Gate(1, ranges[1][::-1] * card_mask(board), lambda ours, w, theirs: np.full(len(theirs), 1e12)))
+    plain, extra = solve(ranges[1]), ranges[1] * 0.5
+    everybody = solve(ranges[1], Gate(1, extra, lambda ours, w, theirs: np.full(len(theirs), -1e12)))
+    value = lambda spot: spot.solver.expected_values()[0]
+    assert nobody.solver.come[nobody.solver.extra > 0].max() < 0.01 and everybody.solver.come.min() > 0.99
+    assert value(nobody) == pytest.approx(value(plain), abs=5) and value(everybody) == pytest.approx(value(plain), abs=5)

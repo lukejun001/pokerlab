@@ -470,3 +470,53 @@ def test_a_bettor_who_bluffs_more_gains_nothing_against_our_answers():
     assert solver.exploitability() < 10  # one percent of the pot: the answers we give now
     solver.locks.update(again)
     assert solver.best_response_values()[0] - settled > 50
+
+
+def test_rivers_are_solved_with_the_hands_that_should_not_be_there(monkeypatch):
+    """The gate comes from the turn solution, and after an unusual bet from the river solution before it."""
+    from pokerlab.engine.actions import Action, ActionType
+    from pokerlab.solver.gate import river_gate
+    from pokerlab.strategies import gto
+
+    class Bettor:
+        """Checks and calls up to the river, then often bets half the pot."""
+
+        def __init__(self, seed):
+            self.rng = random.Random(seed)
+
+        def new_hand(self, hand_id):
+            pass
+
+        def observe_hand(self, record):
+            pass
+
+        def act(self, obs):
+            kind = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+            if obs.street == 3 and obs.can(kind) and self.rng.random() < 0.7:
+                to = obs.current_bet + int((obs.pot + obs.to_call) * 0.5)
+                return Action(kind, max(obs.min_raise_to, min(obs.max_raise_to, to)))
+            return Action.check() if obs.can(ActionType.CHECK) else Action.call()
+
+    config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "Nit"}])
+    game, rake = config.game_info(), make_rake_function(config.rake_config())
+    quick = {"deep_flop": None, "preflop_iterations": 200, "postflop_iterations": 10, "flop_samples": 6,
+             "lookahead_iterations": 4, "river_cards": 48, "river_iterations": 20}
+    made = {}
+    for weight in (1.0, 0.0):
+        gates = made[weight] = []
+
+        def noted(spot, node, player, extra, card=None):
+            gates.append((card is None, river_gate(spot, node, player, extra, card)))
+            return gates[-1][1]
+
+        monkeypatch.setattr(gto, "river_gate", noted)
+        hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": {**quick, "gate": weight}})
+        for hand in range(8):
+            play_hand(agents={0: hero, 1: Bettor(hand)}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000},
+                      game=game, rake_function=rake, deck_rng=random.Random(f"gate-{hand}"), hand_id=hand, strict=True)
+        stats = hero.strategy.stats
+        assert stats["fallback_hands"] == 0, hero.strategy.last_error
+        assert (stats["gated"] > 0) == (weight > 0)
+    assert not made[0.0] and all(g is not None for _, g in made[1.0])
+    assert any(again for again, _ in made[1.0]) and not all(again for again, _ in made[1.0])

@@ -40,6 +40,7 @@ from pokerlab.agents.heuristics import all_in, check_or_call, opponent_vpip
 from pokerlab.agents.preflop import hand_class, preflop_percentile
 from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
+from pokerlab.solver.gate import Gate, river_gate
 from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
@@ -98,6 +99,11 @@ def estimated_range(obs: Observation, seat: int) -> np.ndarray:
     return np.maximum(weight, 0.02)
 
 
+def _point(state: dict[str, Any] | None = None) -> tuple:
+    """Where on a street a solve begins; without ``state``, its start."""
+    return (state["acted"], state["bets"], state["raises"]) if state else ((False, False), (0.0, 0.0), 0)
+
+
 class GTOStrategy(Strategy):
     name = "gto"
 
@@ -123,6 +129,7 @@ class GTOStrategy(Strategy):
         ring: bool = False,
         exact_sizes: bool = True,
         respond: bool = True,
+        gate: float = 1.0,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
     ) -> None:
         super().__init__(seed)
@@ -155,6 +162,10 @@ class GTOStrategy(Strategy):
         # is the one that bets this much. Without it the bet is taken for a smaller or a bigger one at random.
         self.exact_sizes = exact_sizes
         self.respond = respond  # answer bets from the solution that still had the bettor's choice in it
+        # River solves also meet the opponent's hands that should not be there after the turn (solver.gate), with this
+        # weight next to the expected range. 0 trusts the turn completely.
+        self.gate = gate
+        self._gate: tuple[tuple, Gate | None] | None = None  # for the river being played: (from where on, gate)
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
         self.preflop_range = None
@@ -264,6 +275,7 @@ class GTOStrategy(Strategy):
         self.spot_node = 0
         self.spot_street: Street | None = None
         self.pending: tuple | None = None
+        self._gate = None
 
     @staticmethod
     def _heads_up_pot(obs: Observation) -> bool:
@@ -299,7 +311,7 @@ class GTOStrategy(Strategy):
                 top = max(float(solved.max()), 1e-9)
                 self.ranges.append(np.maximum(expand_classes(dict(zip(CLASSES, solved / top))), 0.005))
         self.range_street = Street.PREFLOP
-        self.spot, self.spot_node, self.spot_street, self.pending = None, 0, None, None
+        self.spot, self.spot_node, self.spot_street, self.pending, self._gate = None, 0, None, None, None
 
     def _ring_line(self, obs: Observation) -> RingLine | None:
         """This hand's preflop actions in the six-handed solution, if there is one near this stack depth."""
@@ -534,6 +546,10 @@ class GTOStrategy(Strategy):
             self.ranges = ranges
         if street != self.range_street:
             mask = card_mask(board)
+            spot, villain = self.spot, self.post_player[self.villain]
+            self._gate = None
+            if self.gate and spot is not None and len(board) == 5 and len(spot.board) == 4:
+                self._gate = _point(), river_gate(spot, self.spot_node, villain, self.gate * spot.given[villain], board[-1])
             self.ranges = [r * mask for r in self.ranges]
             self.range_street = street
             self.spot = None
@@ -561,6 +577,9 @@ class GTOStrategy(Strategy):
             self.stats["solves"] += 1
             self.spot_street = a.street
         elif exact := None if ours else self._exact_sizing(spot.tree, node, a, state["raises"]):
+            if self._gate and self._gate[1] and _point(state) != self._gate[0]:
+                gate = self._gate[1]
+                self._gate = _point(state), river_gate(spot, node, gate.player, gate.extra)
             spot, node = self._solve(board, state, to_act=actor, sizing=exact), 0
             self.stats["solves"] += 1
         idx = self._map_action(spot.tree, node, a, a.amount if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
@@ -685,6 +704,8 @@ class GTOStrategy(Strategy):
                sizing: Sizing | None = None) -> SpotSolution:
         turn = self.turn_lookahead and len(board) == 4
         flop = self.deep_flop if len(board) == 3 else None
+        gate = self._gate[1] if self._gate and len(board) == 5 and _point(state) == self._gate[0] else None
+        self.stats["gated"] += gate is not None
         iterations = (flop[2] if flop else self.lookahead_iterations if turn
                       else self.river_iterations if len(board) == 5 else self.postflop_iterations)
         return solve_spot(
@@ -695,7 +716,7 @@ class GTOStrategy(Strategy):
             locks=locks if locks is not None else self._locks(to_act),
             lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
             keep=(self.post_player[self.me], self._own) if self._own is not None else None,
-            others=bool(flop or turn),
+            others=bool(flop or turn), gate=gate,
         )
 
     def _locks(self, to_act: int):

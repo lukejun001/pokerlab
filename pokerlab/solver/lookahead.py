@@ -30,7 +30,7 @@ import numpy as np
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import COMBOS
-from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
+from pokerlab.solver.street import DECISION, LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
 # One bet size and no raises: river subtrees value the turn leaves, they are not played from
 # (the river is re-solved with the full menu when it comes).
@@ -131,3 +131,18 @@ class LookaheadSolver(BulkSolver):
         turn_bets = self.flat.bets[self.leaves, p]
         mass = self.payoffs.mass(p, np.ascontiguousarray(reach_o.T))
         return values * self.weight[p] - (mass * turn_bets).T
+
+    def river_strategy(self, leaf: int, card: int, p: int) -> dict[int, np.ndarray]:
+        """How ``p`` plays the river after ``leaf`` when ``card`` falls: node of ``subtrees[leaf]`` -> (actions, turn hands)."""
+        k, root = int(np.flatnonzero(self.cards == card)[0]), self.sub.roots[self.leaves.index(leaf)]
+        n, out = self.river.count[p][k], {}
+        hands = self.river.live[p][k, :n]
+        for i, node in enumerate(self.subtrees[leaf].nodes):
+            if node.kind != DECISION or node.player != p:
+                continue
+            row = self.sub.row[root + i]
+            sums = self._sub_sums[p][k, row:row + len(node.actions), :n].astype(np.float64)
+            total = sums.sum(axis=0)
+            out[i] = np.full((len(node.actions), len(self.ranges[p])), 1.0 / len(node.actions))
+            out[i][:, hands] = np.where(total > 0, sums / np.where(total > 0, total, 1.0), 1.0 / len(node.actions))
+        return out
