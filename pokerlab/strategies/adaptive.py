@@ -164,7 +164,8 @@ class AdaptiveStrategy(ExploitStrategy):
         spot = GTOStrategy._solve(self, board, state, to_act, locks if locks is not None else {}, sizing)
         read = self._locks(to_act) if locks is None else None
         found = read(spot.solver, spot.combos) if read else {}
-        if not any(weight >= self.max_lock * self.convinced for weight, _ in found.values()):
+        found = {i: lock for i, lock in found.items() if lock[0] >= self.max_lock * self.convinced}
+        if not found:
             return spot
         me = self.post_player[self.me]
         pot = spot.tree.pot + sum(spot.tree.nodes[0].bets)
@@ -214,10 +215,10 @@ class AdaptiveStrategy(ExploitStrategy):
         elif getattr(spot.solver, "balanced", None) is not None:
             with against_balanced(spot.solver, node.player):
                 balanced = self._spot_values(spot, self._own, at) or values
-        bad = {a for a in probs for b in probs
-               if values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
-        if obs.street == Street.RIVER:
-            bad |= set(pointless(spot, at, self._own))
+        bad = set(pointless(spot, at, self._own)) if obs.street == Street.RIVER else set()
+        fair = [a for a in probs if a not in bad]  # never empty: checking, calling and folding are not bets
+        bad |= {a for a in fair for b in fair
+                if values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
         kept = {a: p for a, p in probs.items() if a not in bad}
         if sum(kept.values()) <= 1e-9:  # everything it would have done is ruled out: the best of the rest
             best = max((a for a in probs if a not in bad), key=lambda a: min(values[a], balanced[a]))
