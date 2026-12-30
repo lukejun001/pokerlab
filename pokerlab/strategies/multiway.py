@@ -28,7 +28,7 @@ from pokerlab.solver.ahead import AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
-from pokerlab.strategies.gto import estimated_range
+from pokerlab.strategies.gto import estimated_range, table_rake
 
 RAISES = (ActionType.BET, ActionType.RAISE)
 FLOOR = 0.01  # a range keeps this share of every hand after each action: our model of players is never exact
@@ -148,7 +148,8 @@ class MultiwayPlay:
         solver = (AheadSolver if ahead else MultiwaySolver)(
             obs.board[: 2 + street], [ranges[s] for s in seats], [paid[s] for s in seats], [whole[s] for s in seats],
             sum(paid.values()) - sum(paid[s] for s in seats), first, sizing(street, len(seats)), obs.big_blind, path,
-            min_weight=5e-3, runs=6 if ahead and len(seats) == 3 else 3, seed=len(obs.history))
+            min_weight=5e-3, runs=6 if ahead and len(seats) == 3 else 3, seed=len(obs.history),
+            rake=table_rake(obs, self.table.count_rake))
         solver.iterate(self.iterations)
         self.table.stats["multiway solves"] += 1
         return solver, seats

@@ -146,7 +146,7 @@ class LeafModelSolver(BulkSolver):
         pots = self.flat.pots[self.leaves]
         behind = min(stacks) - self.flat.bets[self.leaves].max(axis=1) if len(self.leaves) else np.zeros(0)
         self.spr = behind / np.maximum(pots, 1e-9)
-        self.pots = pots
+        self.won = self.flat.won[self.leaves]
 
     def _terminals(self, p, reach_o, reach_p, values, skip=()):
         super()._terminals(p, reach_o, reach_p, values, skip=self._leaf_set)
@@ -167,7 +167,7 @@ class LeafModelSolver(BulkSolver):
             shares[q] = np.clip(equity[q] + gain, 0.0, 2.0)
             total = total + _spread(shares[q], weight[q])[0]
         share = shares[p] - (total - 1.0) / 2
-        values[self.leaves] = ((share * self.pots - self.flat.bets[self.leaves, p]) * mass[p]).T
+        values[self.leaves] = ((share * self.won - self.flat.bets[self.leaves, p]) * mass[p]).T
 
 
 # --- training data --------------------------------------------------------------------

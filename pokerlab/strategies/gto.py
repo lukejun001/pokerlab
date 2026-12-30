@@ -21,6 +21,9 @@ The river is a new solve too, with ranges that take it for granted that the oppo
 like the solution. ``gate`` lets the hands back in that should have played it differently
 (``solver.gate``), so that nobody gains by playing the turn wrong on purpose.
 
+At a raked table those solves pay out what the house leaves of a pot (``count_rake``), so thin calls and
+small pots are worth less. The preflop solutions know no rake.
+
 At a table with more players ``EquityStrategy`` plays unless two options are
 turned on; both are off because neither has beaten it. ``multiway_pots`` solves
 pots that are heads-up when the flop comes. ``ring`` follows the six-handed
@@ -51,7 +54,7 @@ from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSoluti
                                      resolve_size, solve_preflop, with_size)
 from pokerlab.solver.ranges import COMBOS, card_mask, combo_index, expand_classes
 from pokerlab.solver.ring import RingLine, follow, ring_solution
-from pokerlab.solver.street import DECISION, Sizing, StreetTree, build_street
+from pokerlab.solver.street import DECISION, NO_RAKE, Rake, Sizing, StreetTree, build_street
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.heuristic import EquityStrategy
 
@@ -103,6 +106,11 @@ def estimated_range(obs: Observation, seat: int) -> np.ndarray:
     return np.maximum(weight, 0.02)
 
 
+def table_rake(obs: Observation, count: bool = True) -> Rake:
+    """The rake of the table for the solver; none with ``count=False``."""
+    return Rake(obs.game.rake_percentage, obs.game.rake_cap) if count and obs.game.rake_percentage else NO_RAKE
+
+
 def _point(state: dict[str, Any] | None = None) -> tuple:
     """Where on a street a solve begins; without ``state``, its start."""
     return (state["acted"], state["bets"], state["raises"]) if state else ((False, False), (0.0, 0.0), 0)
@@ -134,6 +142,7 @@ class GTOStrategy(Strategy):
         exact_sizes: bool = True,
         respond: bool = True,
         gate: float = 1.0,
+        count_rake: bool = True,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
     ) -> None:
         super().__init__(seed)
@@ -169,6 +178,7 @@ class GTOStrategy(Strategy):
         # River solves also meet the opponent's hands that should not be there after the turn (solver.gate), with this
         # weight next to the expected range. 0 trusts the turn completely.
         self.gate = gate
+        self.count_rake = count_rake  # solves after the flop pay out pots after the table's rake
         self._gate: tuple[tuple, Gate | None] | None = None  # for the river being played: (from where on, gate)
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
@@ -387,9 +397,10 @@ class GTOStrategy(Strategy):
             node = self.preflop.tree.nodes[self.pf_node]
             if node.kind != DECISION or node.player != self.pre_player[self.me]:
                 raise RuntimeError("preflop tree out of sync")
-            probs = self.preflop.strategy(self.pf_node, hand_class(obs.hole_cards))
+            values = self._preflop_values(hand_class(obs.hole_cards))
+            probs = self._refine(obs, self.preflop, self.pf_node, self.preflop.strategy(self.pf_node, hand_class(obs.hole_cards)), values)
             label = self._sample(probs)
-            self._note_luck(self._preflop_values(hand_class(obs.hole_cards)), probs, label)
+            self._note_luck(values, probs, label)
             self.pending = ("pre", self.pf_node, node.actions.index(label))
             return self._drawn(probs, label, lambda a: self._to_action(
                 obs, a, node.amounts[node.actions.index(a)], preflop=True, tree_call_level=max(node.bets)))
@@ -402,15 +413,19 @@ class GTOStrategy(Strategy):
                 obs.board, state, to_act=self.post_player[self.me]), 0, obs.street
             self.stats["solves"] += 1
         spot, at = self.spot, self.spot_node
-        probs = spot.strategy(at, self._own)
-        label = self._sample(probs)
         values = self._spot_values(spot, self._own, at)
+        probs = self._refine(obs, spot, at, spot.strategy(at, self._own), values)
+        label = self._sample(probs)
         if values:
             self._note_luck(values, probs, label)
         self.pending = ("post", spot, at, label)
         node = spot.tree.nodes[at]
         return self._drawn(probs, label, lambda a: self._to_action(
             obs, a, node.amounts[node.actions.index(a)], preflop=False))
+
+    def _refine(self, obs: Observation, spot, at: int, probs: dict[str, float], values: dict[str, float]) -> dict[str, float]:
+        """Hook for subclasses: other odds for our actions at node ``at`` of ``spot`` than the solution's."""
+        return probs
 
     def _known(self, street: Street) -> bool:
         """Whether the solution we hold answers the opponent's last action on this street: it is our turn in it, and our
@@ -702,6 +717,7 @@ class GTOStrategy(Strategy):
             "acted": (acted[p0], acted[p1]),
             "raises": raises,
             "last_raise": last_raise,
+            "rake": table_rake(obs, self.count_rake),
         }
 
     def _solve(self, board: tuple[int, ...], state: dict[str, Any], to_act: int, locks=None,
@@ -720,7 +736,7 @@ class GTOStrategy(Strategy):
             locks=locks if locks is not None else self._locks(to_act),
             lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
             keep=(self.post_player[self.me], self._own) if self._own is not None else None,
-            others=bool(flop or turn), gate=gate,
+            others=bool(flop or turn), gate=gate, rake=state.get("rake", NO_RAKE),
         )
 
     def _locks(self, to_act: int):

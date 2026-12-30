@@ -31,6 +31,7 @@ from numba import njit
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS, card_mask, runouts
+from pokerlab.solver.street import NO_RAKE, Rake
 
 BLOCK = 32  # sequences handled together, see ``_against``
 
@@ -312,9 +313,10 @@ class MultiwaySolver:
     ``ranges``: 1326 weights per player. ``runs``: sampled runouts per iteration before the river."""
 
     def __init__(self, board, ranges, paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_blind: float,
-                 path=(), min_weight: float = 1e-3, runs: int = 4, samples: int = 48, seed: int = 0) -> None:
+                 path=(), min_weight: float = 1e-3, runs: int = 4, samples: int = 48, seed: int = 0,
+                 rake: Rake = NO_RAKE) -> None:
         self.board, self.players = tuple(board), len(paid)
-        self.dead, self.stacks, self.big_blind = dead, tuple(map(float, stacks)), big_blind
+        self.dead, self.stacks, self.big_blind, self.rake = dead, tuple(map(float, stacks)), big_blind, rake
         n = self.players
         self.nodes, self.trail = build_tree(paid, stacks, dead, to_act, sizing, big_blind, tuple(path))
         self.start = tuple(map(float, paid))
@@ -403,10 +405,13 @@ class MultiwaySolver:
         won, shows, starts, amounts, masks = np.zeros((n, len(ends))), [], [0], [], []
         for e, node in enumerate(ends):
             alive = [q for q in range(n) if not node.folded[q]]
+            total, second = dead + sum(node.paid), sorted(node.paid)[-2]
+            uncalled = max(node.paid) - second
+            pays = float(self.rake.left(total, uncalled)) - uncalled  # what the called money pays
             for q in range(n):
                 won[q, e] = self.start[q] - node.paid[q]
             if len(alive) == 1:
-                won[alive[0], e] += dead + sum(node.paid)
+                won[alive[0], e] += pays + uncalled
                 continue
             shows.append(ids[e])
             below, extra = 0.0, dead
@@ -414,7 +419,8 @@ class MultiwaySolver:
                 amount = sum(min(x, level) - min(x, below) for x in node.paid)
                 if level == max(node.paid[q] for q in alive):  # more than anyone alive put in: a folder's money
                     amount += sum(max(x - level, 0.0) for x in node.paid)
-                amounts.append(amount + extra)
+                back = uncalled if level == max(node.paid) else 0.0  # nobody called it, so it is not raked either
+                amounts.append((amount + extra - back) * pays / max(total - uncalled, 1e-9) + back)
                 masks.append(sum(1 << q for q in alive if node.paid[q] >= level - 1e-9))
                 below, extra = level, 0.0
             starts.append(len(amounts))

@@ -103,7 +103,8 @@ class LookaheadSolver(BulkSolver):
         for i in self.leaves:
             b = tree.nodes[i].bets
             behind = (stacks[0] - b[0], stacks[1] - b[1])
-            self.subtrees[i] = build_street(tree.pot + b[0] + b[1], (0.0, 0.0), behind, 0, river_sizing, tree.big_blind)
+            self.subtrees[i] = build_street(tree.pot + b[0] + b[1], (0.0, 0.0), behind, 0, river_sizing, tree.big_blind,
+                                            rake=tree.rake)
         self.sub = sub = FlatTree(list(self.subtrees.values()))
         showdowns = np.flatnonzero(sub.kind == ck.LEAF_KIND)
         self._sub_terms = np.concatenate([showdowns, np.flatnonzero(sub.kind == ck.FOLD_KIND)])
@@ -124,7 +125,7 @@ class LookaheadSolver(BulkSolver):
         """Values of all turn leaves for ``p`` (rows as in ``self.leaves``): one sweep through every river."""
         o, sub, r = 1 - p, self.sub, self.river
         values = ck.river_pass(
-            *sub.links, sub.folder, sub.pots, sub.bets[:, p].copy(), sub.roots, self._sub_terms, self._sub_shows, p, mode,
+            *sub.links, sub.folder, sub.won, sub.bets[:, p].copy(), sub.roots, self._sub_terms, self._sub_shows, p, mode,
             *self._schedule(), r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
             r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p, reach_o, self._sub_regrets[p], self._sub_regrets[o],
             self._sub_sums[p], self._sub_sums[o])

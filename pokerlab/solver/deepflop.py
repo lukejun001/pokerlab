@@ -78,11 +78,11 @@ class _Turn:
         self.won = []  # what a player gets at every end, before showdowns: the pot if the other one folded, less its bets
         for p in (0, 1):
             won = np.zeros(len(self.ends))
-            won[:len(folds)] = np.where(f.folder[folds] == p, 0.0, f.pots[folds])
+            won[:len(folds)] = np.where(f.folder[folds] == p, 0.0, f.won[folds])
             self.won.append((won - f.bets[self.ends, p]).astype(DTYPE))
         self.at = len(folds), len(folds) + len(self.all_in)
         after = [build_street(f.pots[i], (0.0, 0.0), tuple(nodes[i][1][q] - f.bets[i, q] for q in (0, 1)), 0,
-                              river_sizing, trees[0].big_blind) for i in self.open]
+                              river_sizing, trees[0].big_blind, rake=trees[0].rake) for i in self.open]
         self.river = RiverCards(combos, board, river_sample(board, rivers))
         self.sub = sub = FlatTree(after) if after else None
         hands = [len(c) for c in combos]
@@ -108,11 +108,11 @@ class _Turn:
         out = self.payoffs.mass(p, reach) * self.won[p]
         first, last = self.at
         if last > first:
-            out[:, first:last] += (self.payoffs.ev[p] @ reach[:, first:last]) * f.pots[self.all_in].astype(DTYPE)
+            out[:, first:last] += (self.payoffs.ev[p] @ reach[:, first:last]) * f.won[self.all_in].astype(DTYPE)
         if self.sub:
             sub, r = self.sub, self.river
             out[:, last:] += (ck.river_pass(
-                *sub.links, sub.folder, sub.pots, sub.bets[:, p].copy(), sub.roots, self.terms, self.shows, p, mode,
+                *sub.links, sub.folder, sub.won, sub.bets[:, p].copy(), sub.roots, self.terms, self.shows, p, mode,
                 weight, discount, r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
                 r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p[self.open], reach_o[self.open],
                 self.sub_regrets[p], self.sub_regrets[o], self.sub_sums[p], self.sub_sums[o]) * r.weight[p]).T
@@ -135,7 +135,8 @@ class DeepFlopSolver(BulkSolver):
         self._leaf_set = frozenset(self.leaves)
         self.turns = turn_sample(tuple(board), turns)
         behind = [tuple(stacks[q] - tree.nodes[i].bets[q] for q in (0, 1)) for i in self.leaves]
-        trees = [build_street(tree.pot + sum(tree.nodes[i].bets), (0.0, 0.0), left, 0, turn_sizing, tree.big_blind)
+        trees = [build_street(tree.pot + sum(tree.nodes[i].bets), (0.0, 0.0), left, 0, turn_sizing, tree.big_blind,
+                              rake=tree.rake)
                  for i, left in zip(self.leaves, behind)]
         self.after = [_Turn(c, trees, behind, combos, (*board, c), rivers, river_sizing) for c in self.turns
                       ] if trees else []

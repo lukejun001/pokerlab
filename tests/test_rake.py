@@ -112,3 +112,107 @@ def test_randomized_conservation_and_cap(run_hand, players):
         nominal = rake.hand_rake(total_pot, players, bool(r.board))
         assert nominal - players <= r.rake <= nominal
         assert sum(r.rake_attributed.values()) == pytest.approx(r.rake)
+
+
+# --- rake in the solvers ---------------------------------------------------------------------
+
+BOARD = (2, 21, 24, 39, 46)
+
+
+def some_ranges(board, hands=120):
+    import numpy as np
+
+    from pokerlab.solver.ranges import card_mask
+
+    rng = np.random.default_rng(5)
+    return [np.where(rng.permutation(1326) < hands, 1.0, 0.0) * card_mask(board) for _ in range(2)]
+
+
+@pytest.mark.parametrize("street, options", [
+    (5, {}), (4, {"lookahead": True, "river_cards": 48}), (4, {}), (3, {"deep": (49, 1)}),
+])
+def test_a_rake_that_is_always_at_its_cap_leaves_the_pot_minus_the_cap(street, options):
+    """Every pot is at least 1000, so half of it, but at most 40, is always 40: what both players win together is known."""
+    from pokerlab.solver.postflop import solve_spot
+    from pokerlab.solver.street import Rake, Sizing
+
+    board = BOARD[:street]
+    ranges, args = some_ranges(board), (1000.0, (0.0, 0.0), (900.0, 900.0), 0, Sizing(bets=(0.5,), max_raises=2), 100.0)
+    together = [sum(solve_spot(board, ranges, *args, iterations=8, rake=rake, **options).solver.expected_values())
+                for rake in (Rake(), Rake(0.5, 40.0))]
+    assert together[0] - together[1] == pytest.approx(40, abs=1.5)
+    assert together[1] == pytest.approx(960, abs=0.01 if street == 5 else 15)
+
+
+def test_uncalled_chips_are_not_raked_in_the_solvers():
+    from pokerlab.solver.multiway import MultiNode, MultiSizing, MultiwaySolver
+    from pokerlab.solver.street import Rake, Sizing, build_street
+
+    rake, config = Rake(0.05, 30.0), RakeConfig(0.05, 30)
+    tree = build_street(100.0, (0.0, 0.0), (400.0, 400.0), 0, Sizing(bets=(1.0,)), 10.0, rake=rake)
+    bet = tree.child(0, next(a for a in tree.nodes[0].actions if a.startswith("bet")))
+    folded, called = (tree.nodes[tree.child(bet, a)] for a in ("fold", "call"))
+    assert tree.won(folded) == 200 - config.hand_rake(100, 2, True) and tree.won(called) == 300 - config.hand_rake(300, 2, True)
+
+    # 30 each and 10 from a player who left; then one is all-in for 30, one for 80, and the third bet 200.
+    solver = MultiwaySolver(BOARD, [r for r in (*some_ranges(BOARD), some_ranges(BOARD)[0])], (30, 30, 30), (30, 80, 200), 10, 1,
+                            MultiSizing(), 1.0, rake=rake)
+    _, _, (_, amounts, masks) = solver._settle([MultiNode(-1, (30, 80, 200), (False,) * 3)], [0], 10)
+    share = 1 - config.hand_rake(200, 3, True) / 200  # 120 of the 320 chips were never called
+    assert amounts.tolist() == pytest.approx([100 * share, 100 * share, 120]) and masks.tolist() == [7, 6, 4]
+    won, _, _ = solver._settle([MultiNode(-1, (30, 80, 200), (True, True, False))], [0], 10)
+    assert won[2, 0] == pytest.approx(30 - 200 + 320 - 10)
+
+
+def test_a_raked_pot_is_called_less():
+    from pokerlab.solver.postflop import solve_spot
+    from pokerlab.solver.street import Rake, Sizing
+
+    ranges = some_ranges(BOARD, 300)
+    calls = []
+    for rake in (Rake(), Rake(0.10)):
+        spot = solve_spot(BOARD, ranges, 1000.0, (0.0, 0.0), (1000.0, 1000.0), 0, Sizing(bets=(1.0,), max_raises=1), 100.0,
+                          iterations=400, rake=rake)
+        facing = spot.tree.child(0, "allin")
+        node = spot.tree.nodes[facing]
+        calls.append(float(spot.solver.average_strategy(facing)[node.actions.index("call")].mean()))
+        assert spot.solver.exploitability() < 10  # a player who keeps to it loses less than 1% of the pot
+    assert calls[1] < calls[0] - 0.03
+
+
+@pytest.mark.parametrize("players", [2, 3])
+def test_the_bot_counts_the_rake_of_its_table(players, monkeypatch):
+    from pokerlab.agents import create_agent
+    from pokerlab.engine.game import play_hand
+    from pokerlab.engine.rake import make_rake_function
+    from pokerlab.simulation.configurations import SimulationConfig
+    from pokerlab.solver.street import Rake
+    from pokerlab.strategies import gto, multiway
+
+    seen, solve = [], gto.solve_spot
+
+    def heads_up(*args, **kwargs):
+        seen.append(kwargs["rake"])
+        return solve(*args, **kwargs)
+
+    def three_way(*args, **kwargs):  # noted, but not solved: the stored strategy plays on
+        seen.append(kwargs["rake"])
+        raise ValueError("only looking")
+
+    monkeypatch.setattr(gto, "solve_spot", heads_up)
+    monkeypatch.setattr(multiway, "AheadSolver", three_way)
+    monkeypatch.setattr(multiway, "MultiwaySolver", three_way)
+    config = SimulationConfig(players=players, rake={"percentage": 0.05, "cap_by_players": {2: 100, 3: 300}},
+                              lineup=[{"type": "Experimental", "id": "Hero"}] + [{"type": "CallingStation"}] * (players - 1))
+    quick = {"deep_flop": None, "preflop_iterations": 100, "postflop_iterations": 4, "flop_samples": 4, "lookahead_iterations": 2,
+             "river_cards": 6, "river_iterations": 10}
+    for count in (True, False):
+        seen.clear()
+        hero = create_agent("Experimental", "Hero", 5, {"strategy": "exploit", "strategy_params": {**quick, "count_rake": count}})
+        agents = {0: hero, **{k: create_agent("CallingStation", f"S{k}", k, {}) for k in range(1, players)}}
+        for hand in range(4):
+            play_hand(agents=agents, seats=list(range(players)), button_seat=hand % players, stacks=dict.fromkeys(range(players), 10000),
+                      game=config.game_info(), rake_function=make_rake_function(config.rake_config()),
+                      deck_rng=random.Random(f"raked-{hand}"), hand_id=hand, strict=True)
+        assert hero.strategy.stats["fallback_hands"] == 0 and seen
+        assert set(seen) == {Rake(0.05, {2: 100, 3: 300}[players]) if count else Rake()}

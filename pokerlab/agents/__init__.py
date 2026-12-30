@@ -9,8 +9,10 @@ from pokerlab.agents.base import Agent
 from pokerlab.agents.experimental import ExperimentalAgent
 from pokerlab.agents.opponents import ARCHETYPES
 from pokerlab.agents.profile import ProfileAgent
+from pokerlab.agents.unknown import BaiterAgent, UnknownAgent
 
-AGENT_TYPES: dict[str, type[Agent]] = {**ARCHETYPES, "Experimental": ExperimentalAgent, "Profile": ProfileAgent}
+AGENT_TYPES: dict[str, type[Agent]] = {**ARCHETYPES, "Experimental": ExperimentalAgent, "Profile": ProfileAgent,
+                                      "Unknown": UnknownAgent, "Baiter": BaiterAgent}
 # Registered by import path: these modules use the solver, which itself imports from this package.
 LAZY_TYPES: dict[str, str] = {"LBR": "pokerlab.agents.lbr:LBRAgent",
                               "Sparring": "pokerlab.agents.sparring:SparringAgent"}

@@ -93,7 +93,7 @@ class SimulationConfig:
             big_blind=self.big_blind,
             starting_stack=self.starting_stack,
             rake_percentage=rake.percentage,
-            rake_cap=rake.cap,
+            rake_cap=rake.cap_for(self.players),
             no_flop_no_drop=rake.no_flop_no_drop,
             mode=self.mode,
         )

@@ -105,7 +105,8 @@ def split_specs(text: str) -> list[str]:
 
 def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
     """Build a strategy from ``equity`` (built-in default), ``gto`` (heads-up
-    solver), ``exploit`` (solver plus opponent modeling), ``blueprint`` (six-handed
+    solver), ``exploit`` (solver plus opponent modeling), ``adaptive`` (the same within fixed limits,
+    optionally playing like a person), ``blueprint`` (six-handed
     self-play solution), ``archetype:<Name>``
     or an import path ``package.module:ClassName``, optionally followed by
     ``?key=value&...`` parameters (see ``parse_spec``)."""
@@ -123,6 +124,10 @@ def load_strategy(spec: str, seed: int | str = 0, **params: Any) -> Strategy:
         from pokerlab.strategies.exploit import ExploitStrategy
 
         return ExploitStrategy(seed=seed, **params)
+    if spec == "adaptive":
+        from pokerlab.strategies.adaptive import AdaptiveStrategy
+
+        return AdaptiveStrategy(seed=seed, **params)
     if spec == "blueprint":
         from pokerlab.strategies.blueprint import BlueprintStrategy
 

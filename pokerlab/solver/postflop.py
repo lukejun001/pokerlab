@@ -23,7 +23,7 @@ import numpy as np
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import COMBO_INDEX, COMBOS, _strengths, card_mask, equity_matrices
-from pokerlab.solver.street import Sizing, StreetSolver, StreetTree, build_street
+from pokerlab.solver.street import NO_RAKE, Rake, Sizing, StreetSolver, StreetTree, build_street
 
 _C1 = np.array([c[0] for c in COMBOS])
 _C2 = np.array([c[1] for c in COMBOS])
@@ -151,7 +151,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
                river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
                keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0,
-               gate=None) -> SpotSolution:
+               gate=None, rake: Rake = NO_RAKE) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``drop`` leaves out each range's least likely hands, as many as hold this share of its weight together. (Never cut
@@ -172,6 +172,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     ``others``: the hands left out play like the average of their range (``SpotSolution.others``).
 
     ``gate`` (river only, a ``solver.gate.Gate``): hands outside a player's range that may turn up all the same.
+    ``rake``: what the house takes from the pot at the end of the hand.
     """
     live = card_mask(board)
     combos, ranges = [], [np.asarray(r, float) * live for r in ranges]
@@ -190,7 +191,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         if keep and keep[0] == p:
             used[keep[1]] |= live[keep[1]]
         combos.append(np.flatnonzero(used))
-    tree = build_street(pot, bets, behind, to_act, sizing, big_blind, acted, raises, last_raise)
+    tree = build_street(pot, bets, behind, to_act, sizing, big_blind, acted, raises, last_raise, rake)
     payoffs = ComboPayoffs(combos[0], combos[1], board, samples)
     reach = (np.asarray(ranges[0], float)[combos[0]], np.asarray(ranges[1], float)[combos[1]])
     if lookahead and len(board) == 4:

@@ -21,7 +21,8 @@ With ``search=true`` pots that are heads-up from the flop on are solved while
 playing, by ``GTOStrategy``, from the ranges with which the blueprint brings
 both players to the flop. ``solver`` passes options to that solver. With
 ``exploit=true`` that solver is ``ExploitStrategy``: it also leans toward each
-opponent's observed tendencies, more so the longer it has watched them.
+opponent's observed tendencies, more so the longer it has watched them. ``exploit=adaptive`` is
+``AdaptiveStrategy``, the same within fixed limits, and ``style`` gives it a person's habits.
 
 With ``multiway=S`` pots with three or four players are solved live too
 (``strategies.multiway``), from street ``S`` on (1 flop, 2 turn, 3 river) and wherever
@@ -42,12 +43,14 @@ from pathlib import Path
 import numpy as np
 
 from pokerlab.agents.heuristics import all_in, bet_pot_fraction, check_or_call, check_or_fold, raise_to
+from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.blueprint import CALL, FOLD, RAISE, Tree
 from pokerlab.solver.ranges import combo_index
 from pokerlab.solver.resolve import Hand, Plan, resolve
+from pokerlab.strategies.adaptive import AdaptiveStrategy, human_style
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.exploit import ExploitStrategy
 from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
@@ -248,9 +251,9 @@ class BlueprintStrategy(Strategy):
     name = "blueprint"
 
     def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
-                 postflop: bool = True, search: bool = False, exploit: bool = False,
+                 postflop: bool = True, search: bool = False, exploit: bool | str = False,
                  solver: dict | None = None, resolve: bool = True, multiway: int = 0,
-                 multiway_ahead: bool = True) -> None:
+                 multiway_ahead: bool = True, count_rake: bool = True, style: str | None = None) -> None:
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
@@ -261,10 +264,12 @@ class BlueprintStrategy(Strategy):
         self.stats: Counter = Counter()
         self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
         self.multiway = multiway
+        self.count_rake = count_rake  # as in ``GTOStrategy``, for the pots ``live`` solves; the stored strategy knows no rake
         self.live = MultiwayPlay(self, ahead=multiway_ahead) if multiway else None
+        self.style = human_style(style, seed) if style else None  # a person's habits (``strategies.adaptive``)
         self.search = None
         if search or exploit:
-            kind = ExploitStrategy if exploit else GTOStrategy
+            kind = AdaptiveStrategy if exploit == "adaptive" else ExploitStrategy if exploit else GTOStrategy
             options = {"blueprint": False} if exploit else {}  # it only solves here; this class plays the table
             self.search = kind(seed=f"{seed}-search", multiway_pots=True, **options, **(solver or {}))
             self.search.preflop_range = self._preflop_range
@@ -444,6 +449,10 @@ class BlueprintStrategy(Strategy):
         probs = self.blueprint.strategy(line.node)[bucket]
         probs = np.where(probs < self.min_probability, 0, probs)
         edges = list(self.blueprint.edges(line.node))
+        if self.style:
+            kind = (line.node, hand_class(obs.hole_cards) if obs.street == Street.PREFLOP else int(bucket))
+            odds = self.style.pick(self.style.sharper(dict(zip(edges, probs.tolist()))), kind, self.rng)
+            probs = np.array([odds.get(e, 0.0) for e in edges])
         edge = self.rng.choices(edges, weights=probs.tolist())[0]
 
         def action(edge: int) -> Action:

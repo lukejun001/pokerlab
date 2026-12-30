@@ -14,7 +14,8 @@ at once. The same code serves postflop (hands = combos, payoffs from
 
 Payoffs: with ``P0`` the pot before the street and ``b`` each player's chips
 put in on this street, a player who wins the pot gets ``P0 + b0 + b1`` minus
-his own ``b``; a folder gets ``-b``. The two payoffs always sum to ``P0``.
+his own ``b``; a folder gets ``-b``. The two payoffs always sum to ``P0``, less the
+``Rake`` if the table takes one.
 """
 
 from __future__ import annotations
@@ -49,6 +50,22 @@ class Sizing:
     allow_limp: bool = True  # preflop: may the small blind just complete?
 
 
+@dataclass(frozen=True)
+class Rake:
+    """What the house takes from every pot after the flop: a share, up to ``cap`` chips for the hand."""
+
+    share: float = 0.0
+    cap: float | None = None
+
+    def left(self, pot, uncalled=0.0):
+        """What a pot (or an array of pots) pays its winner. ``uncalled`` chips in it go back to their owner unraked."""
+        taken = self.share * (pot - uncalled)
+        return pot - (taken if self.cap is None else np.minimum(taken, self.cap))
+
+
+NO_RAKE = Rake()
+
+
 @dataclass
 class Node:
     kind: str
@@ -65,6 +82,11 @@ class StreetTree:
     nodes: list[Node]
     pot: float  # P0, the pot before this street
     big_blind: float
+    rake: Rake = NO_RAKE
+
+    def won(self, node: Node) -> float:
+        """What the pot pays at an end of the street."""
+        return float(self.rake.left(self.pot + node.bets[0] + node.bets[1], abs(node.bets[0] - node.bets[1])))
 
     def __len__(self) -> int:
         return len(self.nodes)
@@ -76,7 +98,7 @@ class StreetTree:
 
 def build_street(pot: float, bets: tuple[float, float], behind: tuple[float, float], to_act: int,
                  sizing: Sizing, big_blind: float, acted: tuple[bool, bool] = (False, False),
-                 raises: int = 0, last_raise: float | None = None) -> StreetTree:
+                 raises: int = 0, last_raise: float | None = None, rake: Rake = NO_RAKE) -> StreetTree:
     """Betting tree from the given point to the end of the street.
 
     ``behind`` is each player's chips not yet committed; player 0 acts first
@@ -159,7 +181,7 @@ def build_street(pot: float, bets: tuple[float, float], behind: tuple[float, flo
 
     start = last_raise if last_raise is not None else 0.0
     expand((float(bets[0]), float(bets[1])), to_act, acted, raises, start)
-    return StreetTree(nodes, pot, big_blind)
+    return StreetTree(nodes, pot, big_blind, rake)
 
 
 class MatrixPayoffs:
@@ -190,12 +212,13 @@ class FlatTree:
     """A tree (or several, side by side) as arrays for ``solver.compiled``.
 
     ``row[i]`` is node ``i``'s first action row in its player's strategy matrix
-    (all of a player's action rows stacked, hands as columns).
+    (all of a player's action rows stacked, hands as columns). ``pots`` are the chips in the middle
+    at each node, ``won`` what they pay if the hand ends there.
     """
 
     def __init__(self, trees: list[StreetTree]) -> None:
         kinds = {DECISION: ck.DECISION_KIND, FOLD: ck.FOLD_KIND, LEAF: ck.LEAF_KIND}
-        kind, player, start, n_act, children, row, folder, pots, bets, roots = ([] for _ in range(10))
+        kind, player, start, n_act, children, row, folder, pots, won, bets, roots = ([] for _ in range(11))
         rows = [0, 0]
         for tree in trees:
             base = len(kind)
@@ -212,11 +235,12 @@ class FlatTree:
                 if decision:
                     rows[node.player] += len(node.children)
                 pots.append(tree.pot + node.bets[0] + node.bets[1])
+                won.append(tree.won(node))
                 bets.append(node.bets)
         ints = lambda v: np.array(v, dtype=np.int64)
         self.kind, self.player, self.start, self.n_act = ints(kind), ints(player), ints(start), ints(n_act)
         self.children, self.row, self.folder, self.roots = ints(children), ints(row), ints(folder), ints(roots)
-        self.pots, self.bets = np.array(pots, float), np.array(bets, float)
+        self.pots, self.won, self.bets = np.array(pots, float), np.array(won, float), np.array(bets, float)
         self.rows = tuple(rows)
         self.links = (self.kind, self.player, self.start, self.n_act, self.children, self.row)
 
@@ -305,11 +329,11 @@ class StreetSolver:
         if node.kind == FOLD:
             if node.player == p:
                 return -b[p] * mass
-            return (self.tree.pot + b[0] + b[1] - b[p]) * mass
+            return (self.tree.won(node) - b[p]) * mass
         if not hasattr(self, "_node_ids"):
             self._node_ids = {id(n): i for i, n in enumerate(self.tree.nodes)}
         key = self._leaf_key(self._node_ids[id(node)])
-        return (self.tree.pot + b[0] + b[1]) * self._leaf_equity(key, p, reach_o) - b[p] * mass
+        return self.tree.won(node) * self._leaf_equity(key, p, reach_o) - b[p] * mass
 
     def _leaf_key(self, node_id: int):
         """Which equity a leaf uses: all-in, the default leaf equity, or a payoff-specific
@@ -381,12 +405,12 @@ class StreetSolver:
             ids = np.array([i for i in self._terminal_ids if i not in skip], dtype=np.int64)
             folds = np.flatnonzero(f.kind[ids] == ck.FOLD_KIND)
             at = ids[folds]
-            paid = np.where(f.folder[at] == p, 0.0, f.pots[at]) - f.bets[at, p]
+            paid = np.where(f.folder[at] == p, 0.0, f.won[at]) - f.bets[at, p]
             groups: dict = {}
             for k, i in enumerate(ids):
                 if f.kind[i] == ck.LEAF_KIND:
                     groups.setdefault(self._leaf_key(i), []).append(k)
-            leaves = [(g, np.array(cols), ids[cols], f.pots[ids[cols]], -f.bets[ids[cols], p])
+            leaves = [(g, np.array(cols), ids[cols], f.won[ids[cols]], -f.bets[ids[cols], p])
                       for g, cols in groups.items()]
             self._terminal_plans[key] = (ids, folds, at, paid, leaves)
         return self._terminal_plans[key]
@@ -462,7 +486,8 @@ class StreetSolver:
         best responses.
         """
         br = self.best_response_values()
-        return (br[0] + br[1] - self.tree.pot) / 2
+        shared = self.tree.pot if not self.tree.rake.share else sum(self.expected_values())  # rake leaves less than the pot
+        return (br[0] + br[1] - shared) / 2
 
     def exploitability_pct(self) -> float:
         root = self.tree.nodes[0]
