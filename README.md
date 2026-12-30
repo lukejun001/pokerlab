@@ -170,12 +170,15 @@ pokerlab/
     opponents.py     the eight archetypes
     experimental.py  ExperimentalAgent: delegates to a Strategy
     profile.py       ProfileAgent: plays to measured frequencies (fitted to real players)
+    unknown.py       opponents to attack an adaptive strategy with: random players and players who set traps
   strategies/
     base.py          Strategy interface and loader
     heuristic.py     default EquityStrategy (equity + simple opponent modeling)
     gto.py           GTOStrategy: heads-up solved preflop, solved street by street postflop
     exploit.py       ExploitStrategy: GTOStrategy with the opponent node-locked to observed tendencies;
                      plays the blueprint with three to six players
+    adaptive.py      AdaptiveStrategy: GTO until a read convinces, then leans on it within fixed limits;
+                     optionally with a person's style
     blueprint.py     BlueprintStrategy: plays the six-handed self-play solution, optionally solving live
     multiway.py      solves pots with three or four players at the table (used by exploit)
   solver/
@@ -188,6 +191,7 @@ pokerlab/
     lookahead.py     the turn solved together with the river
     deepflop.py      the flop solved together with a sample of turns and rivers
     gate.py          rivers that also reckon with hands the turn should have ruled out
+    safe.py          leaning on a read without giving a perfect opponent more than a set amount
     leafmodel.py     learned value of flop leaves (data/flop_leaf_model.npz)
     postflop.py      card-exact payoffs and solve_spot
     multiway.py      one street with two to six players, side pots included
@@ -298,6 +302,10 @@ What I found in PokerKit 0.7.7:
   player's net result. Net bb/100 is measured from chips; gross bb/100 adds
   back the rake attributed to the player (each pot's rake shared pro rata
   among that pot's winners).
+- `gto`, `exploit` and `adaptive` count the table's rake in every solve after the flop
+  (`count_rake=false` turns that off). It is right but worth very little: in 12 heads-up spots at
+  100bb with 5% rake up to 3bb, a player whose solves know no rake lost 0.01 to 0.1% of the pot
+  against one who counts it (`results/rake`). The preflop solutions know no rake.
 - PokerKit only *warns* if a card is dealt twice. The engine never does that
   (it deals from its own shuffled deck), and the tests turn every `UserWarning`
   into an error.
