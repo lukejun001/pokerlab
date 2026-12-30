@@ -12,9 +12,10 @@ from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.solver.postflop import solve_spot
 from pokerlab.solver.ranges import COMBOS, _strengths, card_mask
-from pokerlab.solver.safe import against_balanced, lean, worst
+from pokerlab.solver.safe import against_balanced, before_leaning, lean, worst
 from pokerlab.solver.street import DECISION, Sizing
-from pokerlab.strategies.adaptive import SKILL, human_style, pointless
+from pokerlab.strategies.adaptive import SKILL, AdaptiveStrategy, capped, human_style, pointless
+from pokerlab.strategies.exploit import NORMAL, STREETS, belief
 
 QUICK = {"deep_flop": None, "preflop_iterations": 200, "postflop_iterations": 30, "flop_samples": 8, "lookahead_iterations": 12,
          "river_cards": 6, "river_iterations": 60}
@@ -133,19 +134,41 @@ def test_the_rules_drop_leftovers_and_leave_the_mix_alone():
     assert refined(often, worth, worth) == often
 
 
-@pytest.mark.parametrize("style", [None, "pro"])
-def test_a_pointless_bet_is_not_made_even_if_it_is_all_the_solution_wants(style, monkeypatch):
+@pytest.mark.parametrize("style", [None, "pro", "casual"])
+def test_no_read_adds_a_pointless_bet(style, monkeypatch):
+    """However much a read likes a bet that only better hands call, we make it no more often than the solution without the read."""
     from types import SimpleNamespace
 
     strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
-    strategy.big_blind, solution = 100.0, spot("Kd8h4c2s9s", iterations=5)
-    lean(solution.solver, 0, folds_too_much(solution, 1), 8, 20.0)
-    strategy._own = combo = int(solution.combos[0][0])
+    strategy.big_blind, solution = 100.0, spot("Kd8h4c2s9s", iterations=60)
+    solved = solution.solver.average_strategy(0).copy()
+    lean(solution.solver, 0, folds_too_much(solution, 1), 60, 1e9)
     actions = solution.tree.nodes[0].actions
     monkeypatch.setattr("pokerlab.strategies.adaptive.pointless", lambda *_: [a for a in actions if a != "check"])
-    odds = {a: float(a == actions[-1]) for a in actions}
-    new = strategy._refine(SimpleNamespace(street=3, hole_cards=COMBOS[combo]), solution, 0, odds, dict.fromkeys(actions, 100.0))
-    assert new["check"] == 1 and sum(new.values()) == 1 and strategy.stats["ruled_out"] == 1
+    wanted, most = actions[1], 0.0
+    odds = {a: float(a == wanted) for a in actions}
+    for k, combo in enumerate(solution.combos[0]):
+        strategy._own = int(combo)
+        new = strategy._refine(SimpleNamespace(street=3, hole_cards=COMBOS[combo]), solution, 0, odds, dict.fromkeys(actions, 100.0))
+        assert sum(new.values()) == pytest.approx(1)
+        assert all(new[a] <= solved[i, k] + 1e-6 for i, a in enumerate(actions) if a != "check")
+        most = max(most, new[wanted])
+    assert most > 0.2 and strategy.stats["ruled_out"] > 0  # what the solution bets itself is not taken away
+
+
+def test_strong_hands_keep_raising_with_the_bluffs():
+    """Banning every river raise that only equal hands call left this opponent 8% of the pot: the raises that remained were bluffs."""
+    solution = spot("Kd8h4c2s9s", iterations=40)
+    before = solution.solver.average_strategy(0).copy()
+    lean(solution.solver, 0, folds_too_much(solution, 1), 40, 1e9)
+    leaning = solution.solver.average_strategy(0).copy()
+    with before_leaning(solution.solver, 0):
+        np.testing.assert_allclose(solution.solver.average_strategy(0), before, atol=1e-9)
+    np.testing.assert_allclose(solution.solver.average_strategy(0), leaning)
+    assert np.abs(leaning - before).max() > 0.3
+    assert capped({"check": 0.2, "bet": 0.8}, {"bet": 0.5}, "check") == pytest.approx({"check": 0.5, "bet": 0.5})
+    assert capped({"check": 0.2, "bet": 0.8}, {"bet": 0.9}, "check") == {"check": 0.2, "bet": 0.8}
+    assert capped({"fold": 0.0, "call": 0.0, "raise": 1.0}, {"raise": 0.3}, "call") == pytest.approx({"fold": 0.0, "call": 0.7, "raise": 0.3})
 
 
 @pytest.mark.parametrize("style, most", [(None, 10.0), ("pro", 50.0)])
@@ -260,6 +283,19 @@ def test_it_leans_against_a_calling_station(style):
     stats = strategy.stats
     assert stats["leaned"] > 0 and 0 < stats["leaned_trust"] < stats["leaned"] and stats["preflop_leaned"] > 0
     assert ("style_cost_bb" in stats) == (style is not None)
+
+
+def test_balanced_players_differ_and_are_not_taken_for_unusual():
+    """A long record of our own GTO play or of Slumbot (rates over 14,500 hands) is no read; a player who hardly folds is one, soon."""
+    normal, among = NORMAL["short"], AdaptiveStrategy.among
+    ours = {"fold": (.45, .47, .50), "raise": (.09, .07, .08), "bet": (.50, .42, .44)}
+    slumbot = {"fold": (.42, .43, .52), "raise": (.12, .09, .12), "bet": (.34, .34, .40)}
+    for player in (ours, slumbot):
+        for kind, rates in player.items():
+            record = [(300 * r, 300, normal[s][kind]) for s, r in zip(STREETS, rates)]
+            assert belief(record, among)[0] < 0.1
+    assert belief([(150, 300, normal["flop"]["bet"])])[0] > 0.9  # what it used to say of our own play
+    assert belief([(4, 25, normal["flop"]["fold"]), (3, 15, normal["turn"]["fold"])], among)[0] > 0.2
 
 
 def test_it_plays_a_table_of_three():

@@ -1,16 +1,18 @@
 """GTO first; reads on top, inside limits that do not depend on the read.
 
 ``AdaptiveStrategy`` plays the GTO solution, untouched, against everybody it has no convincing read on: the record of an
-opponent must say with at least ``convinced`` that it does not play like a balanced player (``exploit.belief``). Then every
+opponent must say with at least ``convinced`` that it does not play like a balanced player (``exploit.belief``). Balanced players
+differ too: heads-up our own GTO play bets half its flops, Slumbot a third. So only more than that is a read. Then every
 solve goes on with the opponent locked to the picture its record paints, and we lean toward the answer. What it never does
 when it leans, however sure the read:
 
 * **Risk more than ``risk`` of the pot.** An opponent who knew exactly how we adjusted could win at most that much more on
   this street than from our balanced play (``solver.safe``). Before the flop the limit is ``preflop_risk`` big blinds a hand.
-* **Bet the river for nothing.** A bet or raise that hardly any worse hand of a balanced opponent calls and hardly any better
-  one folds to is a check (or a call). What only our read of the opponent makes pointless, like bluffing somebody who never folds,
-  is a matter of leaning, within the limit: read as a rule it would stop all bluffs, and cost 3% of the pot if the read is wrong.
-  Before the river such a bet can still be right, because worse hands fold that could improve.
+* **Bet the river for nothing because of a read.** No read makes us bet or raise more often than the solution does where hardly any
+  worse hand of a balanced opponent calls and hardly any better one folds. What the solution itself does there stays: raising
+  the best hands, though only equal ones call, is what lets others be bluffs. (Banning those as well gave a perfect opponent up to
+  8% of the pot.) What only our read makes pointless, like bluffing somebody who never folds, is a matter of leaning, within the
+  limit. Before the river such a bet can still be right, because worse hands fold that could improve.
 * **Play a leftover.** An action it would take at most ``LEFTOVER`` of the time is dropped if one it plays more often beats it
   by more than ``slack`` of the pot, both against a balanced opponent and against the opponent we think we have.
 * **Fold for free.** There is no such action in the solver's trees.
@@ -39,7 +41,7 @@ from pokerlab.engine.observations import Street
 from pokerlab.solver.postflop import SpotSolution
 from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import COMBOS, _strengths, card_mask, expand_classes
-from pokerlab.solver.safe import against_balanced, lean, twin
+from pokerlab.solver.safe import against_balanced, before_leaning, lean, twin
 from pokerlab.solver.street import DECISION
 from pokerlab.strategies.exploit import ExploitStrategy, belief
 from pokerlab.strategies.gto import GTOStrategy
@@ -47,6 +49,7 @@ from pokerlab.strategies.gto import GTOStrategy
 RAISING = ("bet", "raise", "allin")
 PLAYED = 0.1  # an action the solution plays at least this often has a value to go by
 LEFTOVER = 0.05  # one it plays at most this often can go without unbalancing the rest
+AMONG = 0.3  # how far balanced players are from the normal rates (log odds): our own GTO play and Slumbot, 14,500 hands heads-up
 
 
 def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> list[str]:
@@ -78,6 +81,19 @@ def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> l
     return out
 
 
+def capped(probs: dict[str, float], most: dict[str, float], best: str) -> dict[str, float]:
+    """No action more often than ``most`` allows; the others take over in proportion, or ``best`` does if they are not played."""
+    out = {a: min(p, most.get(a, 1.0)) for a, p in probs.items()}
+    over = sum(probs.values()) - sum(out.values())
+    if over <= 1e-12:
+        return probs
+    free = {a: out[a] for a in probs if a not in most}
+    total = sum(free.values())
+    if total <= 1e-9:
+        return {**out, best: out[best] + over}
+    return {a: p + over * free.get(a, 0.0) / total for a, p in out.items()}
+
+
 @dataclass
 class HumanStyle:
     """Plays like a person: one clear choice where the solver mixes, small slips that rarely cost much, habits, round bets.
@@ -90,8 +106,8 @@ class HumanStyle:
     ``habits``: log odds added to an action in a kind of situation (``HABITS``).
 
     A budget says nothing about what an opponent wins who knows all of this by heart, and that is much more. Groups of hands
-    that all do the same are what it lives on. ``pro`` gives it about 0.5% of the pot a street (2 to 3% together with a read,
-    of which 1% is the read), ``regular`` 2 to 8%, ``casual`` over 10%. Nobody knows an opponent that well, but the better
+    that all do the same are what it lives on. ``pro`` gives it about 0.5% of the pot a street (2.7% together with a read,
+    of which 1.8% is the read), ``regular`` 2 to 8%, ``casual`` over 10%. Nobody knows an opponent that well, but the better
     player is also the harder one to read."""
 
     budget: float
@@ -177,6 +193,7 @@ def human_style(skill: str, seed: int | str = 0) -> HumanStyle:
 
 class AdaptiveStrategy(ExploitStrategy):
     name = "adaptive"
+    among = AMONG
 
     def __init__(self, seed: int | str = 0, risk: float = 0.02, preflop_risk: float = 0.02, convinced: float = 0.2,
                  slack: float = 0.01, max_lock: float = 0.9, style: str | None = None, **params) -> None:
@@ -251,7 +268,7 @@ class AdaptiveStrategy(ExploitStrategy):
             super()._apply(spot, node, idx, actor)
 
     def _preflop_weight(self, n, counts, solved):
-        sure = max(belief([(counts[k], n, min(max(solved[k], 0.01), 0.99))])[0] for k in counts)
+        sure = max(belief([(counts[k], n, min(max(solved[k], 0.01), 0.99))], self.among)[0] for k in counts)
         return self.max_lock * sure if sure >= self.convinced else 0.0
 
     def _with_read(self, base, read):
@@ -274,7 +291,7 @@ class AdaptiveStrategy(ExploitStrategy):
         scale = self.scale if preflop else 1.0
         pot = (spot.tree.pot + sum(node.bets)) * scale
         balanced = None  # what our actions are worth against a balanced opponent, if we have a read
-        bad: set[str] = set()
+        most: dict[str, float] = {}  # the most we may play an action: a pointless bet no more than without the read
         if preflop and getattr(spot, "unread", None) is not None:
             self.preflop, read = spot.unread, self.preflop
             balanced = self._preflop_values(hand_class(obs.hole_cards))
@@ -282,22 +299,27 @@ class AdaptiveStrategy(ExploitStrategy):
         elif not preflop and getattr(spot.solver, "balanced", None) is not None:
             with against_balanced(spot.solver, node.player):
                 balanced = self._spot_values(spot, self._own, at) or values
-                if obs.street == Street.RIVER:
-                    bad = set(pointless(spot, at, self._own))
+                idle = pointless(spot, at, self._own) if obs.street == Street.RIVER else []
+            if idle:
+                with before_leaning(spot.solver, node.player):
+                    solved = spot.strategy(at, self._own)
+                most = {a: solved[a] for a in idle}
         if balanced is not None:
-            fair = [a for a in probs if a not in bad]  # never empty: checking, calling and folding are not bets
-            bad |= {a for a in fair for b in fair
-                    if probs[a] <= LEFTOVER and probs[b] >= PLAYED
-                    and values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
-            kept = {a: p for a, p in probs.items() if a not in bad}
-            if sum(kept.values()) <= 1e-9:  # everything it would have done is ruled out: the best of the rest
-                best = max((a for a in probs if a not in bad), key=lambda a: min(values[a], balanced[a]))
-                kept = {best: 1.0}
-            if bad:
-                before, total = sum(probs.values()), sum(kept.values())
-                self.stats["ruled_out"] += sum(probs[a] for a in bad) / before
-                probs = {a: kept.get(a, 0.0) / total for a in probs}
-        return self._in_style(obs, node, probs, values, balanced, pot, bad) if self.style else probs
+            leftovers = {a for a in probs for b in probs if a not in most and b not in most
+                         and probs[a] <= LEFTOVER and probs[b] >= PLAYED
+                         and values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
+            most.update(dict.fromkeys(leftovers, 0.0))
+        if most:
+            total = sum(probs.values())
+            probs = {a: p / total for a, p in probs.items()}
+            best = max((a for a in probs if a not in most), key=lambda a: min(values[a], balanced[a]))  # checking, calling and folding are no bets
+            now = capped(probs, most, best)
+            self.stats["ruled_out"] += sum(max(probs[a] - now[a], 0.0) for a in probs)
+            probs = now
+        if not self.style:
+            return probs
+        human = self._in_style(obs, node, probs, values, balanced, pot, {a for a, p in most.items() if p == 0.0})
+        return capped(human, most, best) if most else human
 
     def _in_style(self, obs, node, probs, values, balanced, pot: float, bad: set) -> dict[str, float]:
         choices = {a: p for a, p in probs.items() if a not in bad}

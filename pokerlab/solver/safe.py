@@ -6,10 +6,11 @@ the read with chance ``trust`` and plays as well as possible otherwise (restrict
 It finds the trust at which a perfect opponent, one who knows exactly how we adjusted, wins at most ``limit`` chips a hand more
 than from the balanced play. The limit does not depend on how sure the read is.
 
-Little trust, followed all the way, is worth several times as much as a lot of trust watered down to the same limit. What is
-still over the limit at the end is watered down all the same: the result is mixed with the balanced play. The mix is made of
-whole plans (each one's chance of getting somewhere times what it does there), against which a best response is worth at most
-the average of what it is worth against either, so the promise holds for the mix.
+Little trust, followed all the way, is worth several times as much as a lot of trust watered down to the same limit. But how much a
+perfect opponent wins jumps with the trust, and short solves overstate it. So the search aims a little above the limit, in longer
+and longer solves, and the end is mixed with the balanced play until it is within the limit. The mix is made of whole plans (each
+one's chance of getting somewhere times what it does there), against which a best response is worth at most the average of what it
+is worth against either. (A search that aimed below the limit used half of it and won a third less.)
 
 A read may also say which hands the opponent holds. Those are used for leaning only: the balanced solution and the limit
 go by the hands it holds if it plays like the solution. Otherwise a wrong read on one street would pass for the truth on the next.
@@ -24,6 +25,8 @@ import numpy as np
 
 from pokerlab.solver.street import StreetSolver
 
+PARTS = (1, 1, 2, 4, 8)  # lengths of the solves that look for the trust; the last one is the play
+GOAL = 1.5  # what they aim at, in limits
 
 def plans(solver: StreetSolver, p: int) -> list[np.ndarray]:
     """The arrays that add up player ``p``'s average play, for this street and the later ones solved along with it."""
@@ -50,41 +53,51 @@ def _weight(first: int, last: int) -> float:
 
 
 def lean(solver: StreetSolver, p: int, read: dict[int, tuple[float, np.ndarray]], iterations: int, limit: float,
-         theirs: np.ndarray | None = None, trust: float = 0.2, most: float = 0.9, rounds: int = 8) -> tuple[float, float]:
+         theirs: np.ndarray | None = None, trust: float = 0.2, most: float = 0.9) -> tuple[float, float]:
     """Go on solving against the opponent in ``read`` (node -> how sure, strategy), trusted as far as ``limit`` allows.
 
     ``theirs``: the weights of the opponent's hands as the read has them. ``trust`` is the first guess, ``most`` the most it may be.
     Returns the trust found and the share of the new play that was kept (1 if it is within the limit by itself).
-    ``solver.balanced`` keeps the opponent without the read: its play and its hands. Outside ``against_balanced`` the solver
-    then has the opponent as the read has it."""
+    ``solver.balanced`` keeps the opponent without the read, its play and its hands, and ``solver.unleaned`` our play before we
+    leaned. Outside ``against_balanced`` the solver then has the opponent as the read has it."""
     done, q, kept = solver.iterations, 1 - p, dict(solver.locks)
     before, held = worst(solver, p), solver.ranges
     old = [a.copy() for a in plans(solver, p)]
-    solver.balanced = [a.copy() for a in plans(solver, q)], held
+    solver.balanced, solver.unleaned = ([a.copy() for a in plans(solver, q)], held), old
     theirs = held[q] if theirs is None or theirs.sum() <= 0 else theirs * (held[q].sum() / theirs.sum())
 
     def with_hands(weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return (held[0], weights) if q == 1 else (weights, held[1])
 
-    since, step, extra = done, max(1, iterations // rounds), 0.0
-    for k in range(rounds):
-        if k <= rounds // 2:  # until the trust has settled every round starts a new average
-            since = solver.iterations
-            for side in (p, q):
-                for a in plans(solver, side):
-                    a[:] = 0
+    since, extra = done, 0.0
+    for k, part in enumerate(PARTS):
+        since = solver.iterations  # every part starts a new average
+        for side in (p, q):
+            for a in plans(solver, side):
+                a[:] = 0
         solver.locks = {**kept, **{i: (trust * sure, fixed) for i, (sure, fixed) in read.items()}}
         solver.ranges = with_hands((1 - trust) * held[q] + trust * theirs)
-        solver.iterate(step)
+        solver.iterate(max(1, round(iterations * part / sum(PARTS))))
         solver.ranges = held
         extra = worst(solver, p) - before
-        if k < rounds // 2:
-            trust = min(most, trust * float(np.clip((0.8 * limit / max(extra, 1e-9)) ** 0.7, 0.4, 2.0)))
-    share = 1.0 if extra <= limit else limit / extra
-    a, b = (1 - share) / _weight(0, done), share / _weight(since, solver.iterations)
-    for now, then in zip(plans(solver, p), old):
-        now *= b
-        now += (a * then).astype(now.dtype, copy=False)
+        if k < len(PARTS) - 1:
+            trust = min(most, trust * float(np.clip((GOAL * limit / max(extra, 1e-9)) ** 0.7, 0.4, 2.5)))
+    new = [a.copy() for a in plans(solver, p)]
+
+    def keep(share: float) -> None:
+        a, b = (1 - share) / _weight(0, done), share / _weight(since, solver.iterations)
+        for now, then, late in zip(plans(solver, p), old, new):
+            now[:] = a * then + b * late
+
+    share = 1.0
+    keep(share)
+    if extra > limit:  # the bound for a mix says limit / extra; as a rule more of it is within the limit, so look
+        share, above = limit / extra, 1.0
+        for _ in range(4):
+            middle = (share + above) / 2
+            keep(middle)
+            share, above = (middle, above) if worst(solver, p) - before <= limit else (share, middle)
+        keep(share)
     solver.locks, solver.ranges = {**kept, **read}, with_hands(theirs)
     return trust, share
 
@@ -97,6 +110,20 @@ def twin(solver: StreetSolver) -> StreetSolver:
     new._reach, new._values_buffer = (tuple(np.zeros_like(a) for a in arrays) for arrays in (solver._reach, solver._values_buffer))
     new.locks = dict(solver.locks)
     return new
+
+
+@contextmanager
+def before_leaning(solver: StreetSolver, p: int):
+    """While this lasts, ``p`` plays as it would without any read."""
+    live = plans(solver, p)
+    held = [a.copy() for a in live]
+    for a, b in zip(live, solver.unleaned):
+        a[:] = b
+    try:
+        yield
+    finally:
+        for a, b in zip(live, held):
+            a[:] = b
 
 
 @contextmanager
