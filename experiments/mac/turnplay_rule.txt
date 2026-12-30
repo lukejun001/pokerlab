@@ -1,0 +1,6 @@
+Turn solves: which shortcut to remove. Fixed 30 December 2026 before the first spot was solved.
+ - Seven ways to solve the turn (turnplay.py), each measured by what a perfect opponent wins from our turn play, percent of the pot.
+ - Choosing: spots 300-323. The candidate is the way with the lowest cost among those that take at most three times as long as today's.
+ - Confirming: spots 400-423, not used before, today's way and the candidate only. It replaces today's way if it is better there by more than two
+   standard errors of the paired difference. Otherwise nothing changes. No extra rounds.
+ - A spot whose long reference solve still has a gap above 0.5 percent of the pot is reported apart, for all ways alike.

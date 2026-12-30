@@ -1,0 +1,10 @@
+Second attack, on the adaptive player frozen at 1a665a8 (risk 2%, no style), fixed 30 December 2026 before the first hand. The first one (d058432) failed its rule 1: +10.6 +- 10.7 over
+20 hidden players. Since then the player uses its whole limit and no longer reads balanced players as weak. New hidden players, drawn from the new commit's name; nobody has looked.
+ - 50 hidden players instead of 20, 200 deals each, in one session of 400 hands (the first attack: two sessions of 200). Reads need hands, and the question is what the player wins
+   in the long run. The error is the spread between the 50 opponents.
+ - Pure GTO, two switchers and three insiders as before: 400 deals each, sessions of 200 hands.
+ 1. Over the 50 hidden players the adaptive player is ahead of pure GTO by more than two standard errors.
+ 2. Whoever it is behind by more than two standard errors of a single opponent (hidden players: two spreads) is played once more on new cards with twice the deals. The attack has
+    succeeded against us if we are behind there by more than two standard errors.
+ 3. The five baiters together are not ahead of us by more than two standard errors.
+One round apart from that.
