@@ -27,7 +27,7 @@ def spot(cards, seed=1, hands=250, iterations=150, **options):
     return solve_spot(board, ranges, 1000.0, (0.0, 0.0), (3000.0, 3000.0), 0, Sizing(), 100.0, iterations=iterations, **options)
 
 
-def folds_too_much(solution, them, share=0.9):
+def folds_too_much(solution, them, share=1.0):
     """Locks for a player who folds nearly everything but its best hands."""
     locks = {}
     for i, node in enumerate(solution.tree.nodes):
@@ -42,21 +42,23 @@ def folds_too_much(solution, them, share=0.9):
                                             ("Kd8h4c", {"deep": (3, 1)})])
 def test_a_read_never_costs_more_than_the_limit(cards, options):
     """However convinced we are, an opponent who knows our adjustment wins at most the limit more than from balanced play."""
-    kept = []
+    trusted = []
     for limit in (5.0, 20.0, 1e9):
         solution = spot(cards, iterations=60, hands=150, **options)
         before = worst(solution.solver, 0)
-        kept.append(lean(solution.solver, 0, folds_too_much(solution, 1), 60, limit))
-        assert worst(solution.solver, 0) - before <= limit + 0.5
-    assert 0 < kept[0] < kept[1] <= kept[2] == 1
+        trusted.append(lean(solution.solver, 0, folds_too_much(solution, 1), 60, limit))
+        with against_balanced(solution.solver, 0):
+            assert worst(solution.solver, 0) - before <= limit + 0.5
+    (little, _), (more, _), (all_of_it, whole) = trusted
+    assert 0 < little < more < all_of_it == 0.9 and whole == 1
 
 
 def test_a_right_read_earns_more_than_balanced_play():
     plain, leaning = spot("Kd8h4c2s9s"), spot("Kd8h4c2s9s")
-    locks = folds_too_much(plain, 1, 1.0)
-    lean(leaning.solver, 0, locks, 150, 40.0)
+    locks = folds_too_much(plain, 1)
+    lean(leaning.solver, 0, locks, 150, 20.0)
     plain.solver.locks.update(locks)
-    assert leaning.solver.expected_values()[0] > plain.solver.expected_values()[0] + 5
+    assert leaning.solver.expected_values()[0] > plain.solver.expected_values()[0] + 15
 
 
 def test_the_balanced_opponent_comes_back_and_goes_again():
@@ -92,6 +94,49 @@ def test_no_river_bet_that_only_better_hands_call():
     assert pointless(solution, 0, combo) == bets[1:]  # a bet that worse hands call is fine again
 
 
+def refined(probs, values, at=0, style=None):
+    """The rules applied to made-up odds and values at a flop decision with a pot of 1000."""
+    from types import SimpleNamespace
+
+    strategy = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": {"style": style}}).strategy
+    strategy.big_blind = 100.0
+    solution = spot("Kd8h4c", iterations=2, deep=(2, 1))
+    return strategy._refine(SimpleNamespace(street=1, hole_cards=(0, 1)), solution, at, probs, values)
+
+
+def test_leftovers_are_dropped_but_never_because_of_an_action_nobody_plays():
+    # Betting is 50 chips worse than checking, which the solution prefers: a leftover.
+    assert refined({"check": 0.94, "bet:330": 0.06}, {"check": 300.0, "bet:330": 250.0}) == {"check": 1.0, "bet:330": 0.0}
+    # The same gap the other way round: the bet looks better, but the solution hardly ever makes it.
+    odds = {"check": 0.97, "bet:330": 0.03}
+    assert refined(odds, {"check": 300.0, "bet:330": 900.0}) == pytest.approx(odds)
+    close = {"check": 0.6, "bet:330": 0.4}  # a real mix is left alone
+    assert refined(close, {"check": 300.0, "bet:330": 296.0}) == pytest.approx(close)
+
+
+def test_a_style_is_not_drawn_to_actions_the_solution_does_not_play():
+    odds = {"check": 0.97, "bet:330": 0.03}
+    style = human_style("casual", 3)
+    style.habits = {}
+    assert style.adjust(odds, {"check": 300.0, "bet:330": 900.0}, 1000.0, {})["bet:330"] < 0.15
+
+
+def test_a_read_on_the_hands_does_not_become_the_truth():
+    """What we think the opponent holds is used for leaning; the balanced picture and the limit keep the hands it should hold."""
+    from pokerlab.solver.safe import plans, twin
+
+    copied = twin(spot("Kd8h4c2s9s", iterations=20).solver)
+    assert all(a is copied._sums[0] for a in plans(copied, 0)) and copied.strategy_sum[0].base is copied._sums[0]
+    solution, limit = spot("Kd8h4c2s9s"), 20.0
+    before, held = worst(solution.solver, 0), solution.solver.ranges[1].copy()
+    strong = held * (np.argsort(np.argsort(_strengths(solution.combos[1], solution.board))) > 0.7 * len(held))
+    lean(solution.solver, 0, {}, 100, limit, theirs=strong)
+    assert (solution.solver.ranges[1][strong == 0] == 0).all() and solution.solver.ranges[1].sum() == pytest.approx(held.sum())
+    with against_balanced(solution.solver, 0):
+        np.testing.assert_allclose(solution.solver.ranges[1], held)
+        assert worst(solution.solver, 0) - before <= limit + 0.5
+
+
 def test_a_style_stays_within_its_budget_and_has_habits():
     rng = random.Random(4)
     for skill, (budget, *_) in SKILL.items():
@@ -101,7 +146,8 @@ def test_a_style_stays_within_its_budget_and_has_habits():
             probs = {a: x / sum(odds) for a, x in zip(("fold", "call", "raise"), odds)}
             values = {a: rng.uniform(-60, 60) for a in probs}
             out = style.adjust(probs, values, 100.0, {"fold": ["big_fold"], "call": [], "raise": ["raise", "river_bluff"]})
-            cost = sum((probs[a] - out[a]) * values[a] for a in probs)
+            top = max(v for a, v in values.items() if probs[a] >= 0.1)
+            cost = sum((probs[a] - out[a]) * min(values[a], top) for a in probs)
             assert sum(out.values()) == pytest.approx(1) and min(out.values()) >= 0 and cost <= budget * 100 + 1e-9
             spent += abs(out["raise"] - probs["raise"])
         assert spent > 0
@@ -147,7 +193,7 @@ def test_without_a_convincing_read_it_is_the_gto_strategy():
 def test_it_leans_against_a_calling_station(style):
     strategy, _ = play("adaptive", "CallingStation", 40, params={"style": style})
     stats = strategy.stats
-    assert stats["leaned"] > 0 and 0 < stats["leaned_share"] <= stats["leaned"]
+    assert stats["leaned"] > 0 and 0 < stats["leaned_trust"] < stats["leaned"] and stats["preflop_leaned"] > 0
     assert ("style_cost_bb" in stats) == (style is not None)
 
 

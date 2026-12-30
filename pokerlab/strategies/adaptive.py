@@ -7,8 +7,9 @@ however sure the read:
 
 * **Risk more than ``risk`` of the pot.** An opponent who knew exactly how we adjusted could win at most that much more on
   this street than from our balanced play (``solver.safe``). Before the flop the limit is ``preflop_risk`` big blinds a hand.
-* **Make a play that is worse either way.** An action that another one beats by more than ``slack`` of the pot, both
-  against a balanced opponent and against the opponent we think we have, is dropped, small leftovers of the solver included.
+* **Make a play that is worse either way.** An action is dropped if one the solution plays more often beats it by more than
+  ``slack`` of the pot, both against a balanced opponent and against the opponent we think we have. (More often, because the
+  solver hardly works out what follows actions it does not play: what they seem to be worth proves nothing.)
 * **Bet the river for nothing.** A bet or raise that hardly any worse hand calls and hardly any better hand folds to
   is a check (or a call). Before the river such a bet can still be right, because worse hands fold that could improve.
 * **Fold for free.** There is no such action in the solver's trees.
@@ -20,6 +21,7 @@ heads-up after it. Pots with three or four players are solved without reads, as 
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 import zlib
@@ -30,13 +32,15 @@ import numpy as np
 from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.observations import Street
 from pokerlab.solver.postflop import SpotSolution
-from pokerlab.solver.ranges import COMBOS, _strengths
-from pokerlab.solver.safe import against_balanced, lean
+from pokerlab.solver.preflop import CLASSES
+from pokerlab.solver.ranges import COMBOS, _strengths, card_mask, expand_classes
+from pokerlab.solver.safe import against_balanced, lean, twin
 from pokerlab.solver.street import DECISION
 from pokerlab.strategies.exploit import ExploitStrategy, belief
 from pokerlab.strategies.gto import GTOStrategy
 
 RAISING = ("bet", "raise", "allin")
+PLAYED = 0.1  # an action the solution plays at least this often has a value to go by
 
 
 def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> list[str]:
@@ -90,7 +94,8 @@ class HumanStyle:
         base = {a: max(p, 0.0) / total for a, p in probs.items()}
         if len(base) < 2 or not values:
             return base
-        top = max(values.values())
+        top = max(v for a, v in values.items() if base[a] >= min(PLAYED, max(base.values())))
+        values = {a: min(v, top) for a, v in values.items()}  # nobody is drawn to an action by a value that was never worked out
         near = {a: math.exp((values[a] - top) / max(self.slips * pot, 1e-9)) for a in base}
         scale = sum(near.values())
         wish = {a: (0.85 * base[a] ** self.sharpen + 0.15 * near[a] / scale) * math.exp(sum(self.habits.get(t, 0.0) for t in tags.get(a, ())))
@@ -164,38 +169,73 @@ class AdaptiveStrategy(ExploitStrategy):
         spot = GTOStrategy._solve(self, board, state, to_act, locks if locks is not None else {}, sizing)
         read = self._locks(to_act) if locks is None else None
         found = read(spot.solver, spot.combos) if read else {}
-        found = {i: lock for i, lock in found.items() if lock[0] >= self.max_lock * self.convinced}
-        if not found:
+        found = {i: (weight / self.max_lock, fixed) for i, (weight, fixed) in found.items() if weight >= self.max_lock * self.convinced}
+        if locks is not None or not found and self.read_range is None:
             return spot
         me = self.post_player[self.me]
+        theirs = None if self.read_range is None else self.read_range[spot.combos[1 - me]]
         pot = spot.tree.pot + sum(spot.tree.nodes[0].bets)
-        self.stats["leaned"] += 1
-        self.stats["leaned_share"] += lean(spot.solver, me, found, spot.solver.iterations, self.risk * pot)
+        self._note_trust("leaned", *lean(spot.solver, me, found, spot.solver.iterations, self.risk * pot, theirs, most=self.max_lock))
         return spot
+
+    def _note_trust(self, what: str, trust: float, share: float) -> None:
+        self.stats[what] += 1
+        self.stats[f"{what}_trust"] += trust
+        self.stats[f"{what}_share"] += share
+
+    # The opponent's hands are followed twice: in ``ranges`` as if it played like the solution, which is what balanced play and
+    # the limit go by, and in ``read_range`` as the player we take it for (None: no difference).
+
+    def _new_hand(self, obs, seat=None) -> None:
+        super()._new_hand(obs, seat)
+        self.read_range = None
+
+    def _new_multiway_hand(self, obs, seat=None) -> None:
+        GTOStrategy._new_multiway_hand(self, obs, seat)
+        k = self.post_player[self.villain]
+        solved = self.ranges[k]
+        super()._new_multiway_hand(obs, seat)
+        self.read_range = None if np.array_equal(self.ranges[k], solved) else self.ranges[k]
+        self.ranges[k] = solved
+
+    def take_over(self, obs, ranges) -> None:
+        super().take_over(obs, ranges)
+        self.read_range = None
+
+    def _enter_street(self, street, board) -> None:
+        first, k = self.ranges is None, self.post_player[self.villain]
+        super()._enter_street(street, board)
+        unread = getattr(self.preflop, "unread", None) if first else None
+        if unread is not None:
+            self.read_range = self.ranges[k]
+            reach = unread.range_after(self.pf_path, self.pre_player[self.villain])
+            self.ranges[k] = expand_classes(dict(zip(CLASSES, reach))) * card_mask(board)
+        elif self.read_range is not None:
+            self.read_range = self.read_range * card_mask(board)
+
+    def _apply(self, spot, node: int, idx: int, actor: int) -> None:
+        them = self.post_player[self.villain]
+        if actor != them or (self.read_range is None and getattr(spot.solver, "balanced", None) is None):
+            super()._apply(spot, node, idx, actor)
+            return
+        before = self.ranges[them] if self.read_range is None else self.read_range
+        read = before * spot.full_strategy(node)[idx]
+        self.read_range = read if read.sum() > 1e-9 * before.sum() else before
+        with against_balanced(spot.solver, 1 - them):
+            super()._apply(spot, node, idx, actor)
 
     def _preflop_weight(self, n, counts, solved):
         sure = max(belief([(counts[k], n, min(max(solved[k], 0.01), 0.99))])[0] for k in counts)
         return self.max_lock * sure if sure >= self.convinced else 0.0
 
-    def _preflop(self, stack_bb: float):
-        return self._limited(GTOStrategy._preflop(self, stack_bb), super()._preflop(stack_bb))
-
-    def _limited(self, base, read):
+    def _with_read(self, base, read):
         """A preflop solution that uses a read, held to the limit like the ones after the flop."""
-        if read is base or getattr(read, "limited", False):
-            return read
-        from pokerlab.solver.safe import _weight, plans, worst
-
-        me = 1 - self.pre_player[self.villain]
-        extra = worst(read.solver, me) - worst(base.solver, me)
-        limit = self.preflop_risk * read.big_blind
-        share = 1.0 if extra <= limit else limit / extra
-        for now, then in zip(plans(read.solver, me), plans(base.solver, me)):
-            now *= share / _weight(0, read.solver.iterations)
-            now += (1 - share) / _weight(0, base.solver.iterations) * then
-        read.limited, read.unread = True, base
-        self.stats["preflop_leaned_share"] += share
-        return read
+        me, new = 1 - self.pre_player[self.villain], {i: lock for i, lock in read.solver.locks.items() if i not in base.solver.locks}
+        safe = dataclasses.replace(base, solver=twin(base.solver))
+        found = {i: (weight / self.max_lock, fixed) for i, (weight, fixed) in new.items()}
+        self._note_trust("preflop_leaned", *lean(safe.solver, me, found, 400, self.preflop_risk * base.big_blind, most=self.max_lock))
+        safe.unread = base
+        return safe
 
     # --- fundamentals and style ------------------------------------------------------
 
@@ -218,7 +258,8 @@ class AdaptiveStrategy(ExploitStrategy):
         bad = set(pointless(spot, at, self._own)) if obs.street == Street.RIVER else set()
         fair = [a for a in probs if a not in bad]  # never empty: checking, calling and folding are not bets
         bad |= {a for a in fair for b in fair
-                if values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
+                if probs[b] >= max(probs[a], PLAYED)
+                and values[b] - values[a] > self.slack * pot and balanced[b] - balanced[a] > self.slack * pot}
         kept = {a: p for a, p in probs.items() if a not in bad}
         if sum(kept.values()) <= 1e-9:  # everything it would have done is ruled out: the best of the rest
             best = max((a for a in probs if a not in bad), key=lambda a: min(values[a], balanced[a]))
