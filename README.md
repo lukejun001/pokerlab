@@ -187,6 +187,7 @@ pokerlab/
     compiled.py      the solver's inner loops (numba)
     lookahead.py     the turn solved together with the river
     deepflop.py      the flop solved together with a sample of turns and rivers
+    gate.py          rivers that also reckon with hands the turn should have ruled out
     leafmodel.py     learned value of flop leaves (data/flop_leaf_model.npz)
     postflop.py      card-exact payoffs and solve_spot
     multiway.py      one street with two to six players, side pots included
@@ -848,6 +849,22 @@ Matches between copies of the bot do not show such a fault, because neither copy
 than the solution does. Against weak players nothing is lost: `exploit` against CallingStation,
 Maniac, Nit and TAG heads-up, 3,000 hands each on the same deals with quick solves, changed by
 -0.4 +/- 19.0 bb/100 on average, with 40% fewer solves.
+
+**From the turn to the river.** The river is solved afresh when its card falls, with the hands both
+players should still have. That invites a smaller trick: play the turn differently from the solution,
+for instance check a hand that always bets, and meet river answers that do not reckon with it. Now
+those hands may come along, but only if the river pays them more than the turn solution did
+(`solver/gate.py`; `gate=0` plays the old way). What a player wins who knows all our answers on the
+turn and on every river card and plays both streets as well as possible, in percent of the pot on
+the turn, with 12 river cards and one standard error (`results/between_streets`):
+
+| Spots | ranges taken for granted | with the gate |
+|---|---|---|
+| 6 spots, where five versions were compared | 6.4 +/- 1.3 | 2.8 +/- 0.4 |
+| 8 new spots, only these two | 6.7 +/- 1.7 | 2.8 +/- 0.2 |
+
+About 2.1 of this comes from the turn play itself and remains with the best river play there is. The
+step from the flop to the turn still takes the ranges for granted; it has not been measured.
 
 Against the bots that solve live, `lbr` found no clear win: the results are consistent
 with zero, but also with a loss of up to about 17 bb/100. It missed the fault above: it took the

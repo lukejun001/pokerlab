@@ -17,6 +17,10 @@ that bet, is not safe: they no longer change with our answer, so folding too muc
 looks free, and a bettor who bluffs more takes a quarter of the pot
 (``respond=False`` still plays that way).
 
+The river is a new solve too, with ranges that take it for granted that the opponent played the turn
+like the solution. ``gate`` lets the hands back in that should have played it differently
+(``solver.gate``), so that nobody gains by playing the turn wrong on purpose.
+
 At a table with more players ``EquityStrategy`` plays unless two options are
 turned on; both are off because neither has beaten it. ``multiway_pots`` solves
 pots that are heads-up when the flop comes. ``ring`` follows the six-handed
