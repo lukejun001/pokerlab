@@ -900,6 +900,12 @@ The rule, fixed first, was to keep the gate unless it is behind by more than two
 average. It is behind by 1.7, so it stays, but all four point the same way: a cost of a few percent
 of the winnings is likelier than none.
 
+The same comparison against the stored blueprint at tables of three to six (the deals of
+`experiments/exploit-3-to-6.json`, 10,800 hands each, one standard error, `results/exploit_3_to_6_v3`)
+points the same way: -9.4 +/- 6.4 with three players, -1.2 +/- 6.3 with four, -1.2 +/- 6.5 with five and
+-4.6 +/- 3.1 with six, -4.1 +/- 2.9 on average. Not clearly behind by the same rule, so the gate stays;
+it probably costs a few bb/100 against players who do not attack it.
+
 Against the bots that solve live, `lbr` found no clear win: the results are consistent
 with zero, but also with a loss of up to about 17 bb/100. It missed the folding fault above: it took the
 bot's answers from the solution before the bet, and the bot was playing others. The same
