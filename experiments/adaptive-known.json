@@ -4,7 +4,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -35,7 +35,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -68,40 +68,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
-   "chunk_size": 100,
-   "starting_stack_bb": 100,
-   "rake": {
-    "percentage": 0,
-    "cap": null
-   },
-   "duplicate": true,
-   "luck_adjust": true,
-   "lineup": [
-    {
-     "type": "Experimental",
-     "id": "Hero",
-     "params": {
-      "strategy": "adaptive",
-      "strategy_params": {
-       "deep_flop": null,
-       "lookahead_iterations": 60,
-       "river_iterations": 150,
-       "blueprint": false,
-       "risk": 0.05
-      }
-     }
-    },
-    {
-     "type": "CallingStation",
-     "id": "Villain"
-    }
-   ]
-  },
-  {
-   "players": 2,
-   "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -132,7 +99,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -165,40 +132,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
-   "chunk_size": 100,
-   "starting_stack_bb": 100,
-   "rake": {
-    "percentage": 0,
-    "cap": null
-   },
-   "duplicate": true,
-   "luck_adjust": true,
-   "lineup": [
-    {
-     "type": "Experimental",
-     "id": "Hero",
-     "params": {
-      "strategy": "adaptive",
-      "strategy_params": {
-       "deep_flop": null,
-       "lookahead_iterations": 60,
-       "river_iterations": 150,
-       "blueprint": false,
-       "risk": 0.05
-      }
-     }
-    },
-    {
-     "type": "Maniac",
-     "id": "Villain"
-    }
-   ]
-  },
-  {
-   "players": 2,
-   "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -229,7 +163,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -262,40 +196,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
-   "chunk_size": 100,
-   "starting_stack_bb": 100,
-   "rake": {
-    "percentage": 0,
-    "cap": null
-   },
-   "duplicate": true,
-   "luck_adjust": true,
-   "lineup": [
-    {
-     "type": "Experimental",
-     "id": "Hero",
-     "params": {
-      "strategy": "adaptive",
-      "strategy_params": {
-       "deep_flop": null,
-       "lookahead_iterations": 60,
-       "river_iterations": 150,
-       "blueprint": false,
-       "risk": 0.05
-      }
-     }
-    },
-    {
-     "type": "Nit",
-     "id": "Villain"
-    }
-   ]
-  },
-  {
-   "players": 2,
-   "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -326,7 +227,7 @@
   {
    "players": 2,
    "seed": 7200,
-   "hands": 800,
+   "hands": 400,
    "chunk_size": 100,
    "starting_stack_bb": 100,
    "rake": {
@@ -347,39 +248,6 @@
        "river_iterations": 150,
        "blueprint": false,
        "risk": 0.02
-      }
-     }
-    },
-    {
-     "type": "TAG",
-     "id": "Villain"
-    }
-   ]
-  },
-  {
-   "players": 2,
-   "seed": 7200,
-   "hands": 800,
-   "chunk_size": 100,
-   "starting_stack_bb": 100,
-   "rake": {
-    "percentage": 0,
-    "cap": null
-   },
-   "duplicate": true,
-   "luck_adjust": true,
-   "lineup": [
-    {
-     "type": "Experimental",
-     "id": "Hero",
-     "params": {
-      "strategy": "adaptive",
-      "strategy_params": {
-       "deep_flop": null,
-       "lookahead_iterations": 60,
-       "river_iterations": 150,
-       "blueprint": false,
-       "risk": 0.05
       }
      }
     },
