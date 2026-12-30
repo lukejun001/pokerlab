@@ -869,6 +869,22 @@ the turn, with 12 river cards and one standard error (`results/between_streets`)
 About 2.1 of this comes from the turn play itself and remains with the best river play there is. The
 step from the flop to the turn still takes the ranges for granted; it has not been measured.
 
+This safety may have a price against weak players, who do not play such tricks: `exploit` with the
+gate minus without it, 3,000 hands each on the same deals with quick solves
+(`results/weak_players_gate`):
+
+| opponent | without | with the gate | change |
+|---|---|---|---|
+| CallingStation | +256.2 | +245.4 | -10.8 +/- 32.1 |
+| Maniac | +258.5 | +248.6 | -9.9 +/- 29.6 |
+| Nit | +56.6 | +54.9 | -1.7 +/- 4.7 |
+| TAG | +52.7 | +34.1 | -18.6 +/- 17.8 |
+| average of the four | +156.0 | +145.8 | -10.3 +/- 12.0 |
+
+The rule, fixed first, was to keep the gate unless it is behind by more than two standard errors on
+average. It is behind by 1.7, so it stays, but all four point the same way: a cost of a few percent
+of the winnings is likelier than none.
+
 Against the bots that solve live, `lbr` found no clear win: the results are consistent
 with zero, but also with a loss of up to about 17 bb/100. It missed the folding fault above: it took the
 bot's answers from the solution before the bet, and the bot was playing others. The same
