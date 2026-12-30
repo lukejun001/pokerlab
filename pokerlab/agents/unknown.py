@@ -90,7 +90,7 @@ class BaiterAgent(Agent):
         self.stats[f"net:{self.face}"] += record.net.get(getattr(self, "_seat", None), 0)
         self.seen += 1
 
-    def take_correction(self) -> float:  # asked for after the hand was observed; only the face that played has any
+    def take_correction(self) -> float:  # only the face that played has any
         return sum(agent.take_correction() for agent in self.faces.values())
 
     def diagnostics(self) -> dict[str, float]:

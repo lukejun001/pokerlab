@@ -116,20 +116,25 @@ def test_a_style_stays_within_its_budget_and_has_habits():
     assert [always.round_chips(x, 100) for x in (237, 1130, 2260, 15260)] == [250, 1150, 2300, 15500]
 
 
+def one_hand(agents, hand, name="adaptive"):
+    """A hand as the simulator plays it: everybody hears that it starts and how it ended."""
+    config = SimulationConfig(players=len(agents), rake={"percentage": 0, "cap": None}, lineup=[{"type": "TAG"}] * len(agents))
+    for agent in agents.values():
+        agent.new_hand(hand)
+    result = play_hand(agents=agents, seats=sorted(agents), button_seat=hand % len(agents), stacks=dict.fromkeys(agents, 5000),
+                       game=config.game_info(), rake_function=make_rake_function(config.rake_config()),
+                       deck_rng=random.Random(f"{name}-{hand}"), hand_id=hand, strict=True)
+    for agent in agents.values():
+        agent.observe_hand(result.public_record())
+    return result
+
+
 def play(strategy, villain, hands, players=2, params=None, seed=5):
-    config = SimulationConfig(players=players, rake={"percentage": 0, "cap": None},
-                              lineup=[{"type": "Experimental", "id": "Hero"}] + [{"type": villain}] * (players - 1))
-    game, rake = config.game_info(), make_rake_function(config.rake_config())
     hero = create_agent("Experimental", "Hero", seed, {"strategy": strategy, "strategy_params": {**QUICK, **(params or {})}})
     agents = {0: hero, **{k: create_agent(villain, f"V{k}", seed + k) for k in range(1, players)}}
-    actions = []
-    for hand in range(hands):
-        result = play_hand(agents=agents, seats=list(range(players)), button_seat=hand % players,
-                           stacks=dict.fromkeys(range(players), 5000), game=game, rake_function=rake,
-                           deck_rng=random.Random(f"adaptive-{seed}-{hand}"), hand_id=hand, strict=True)
-        actions.append(tuple(result.net.values()))
+    results = [tuple(one_hand(agents, hand).net.values()) for hand in range(hands)]
     assert hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error
-    return hero.strategy, actions
+    return hero.strategy, results
 
 
 def test_without_a_convincing_read_it_is_the_gto_strategy():
@@ -160,22 +165,16 @@ def test_unknown_players_are_drawn_from_their_name_only():
     assert min(folds) < 0.2 and max(folds) > 0.8 and 0.4 < sum(folds) / 200 < 0.52
     for draw in range(5):
         agents = {0: create_agent("Unknown", "U", 1, {"draw": draw}), 1: create_agent("TAG", "T", 2)}
-        config = SimulationConfig(players=2, lineup=[{"type": "TAG"}, {"type": "TAG"}])
         for hand in range(30):
-            play_hand(agents=agents, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000}, game=config.game_info(),
-                      rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random(hand), hand_id=hand, strict=True)
+            one_hand(agents, hand)
 
 
 def test_a_baiter_changes_its_face():
     agent = create_agent("Baiter", "B", 1, {"bait": {"type": "Nit"}, "trap": {"type": "Maniac"}, "hands": 4, "trap_hands": 2})
-    config = SimulationConfig(players=2, lineup=[{"type": "TAG"}, {"type": "TAG"}])
     faces, other = [], create_agent("TAG", "T", 2)
     for hand in range(12):
         faces.append(agent.face)
-        for player in (agent, other):
-            player.new_hand(hand)
-        play_hand(agents={0: agent, 1: other}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000}, game=config.game_info(),
-                  rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random(hand), hand_id=hand, strict=True)
+        one_hand({0: agent, 1: other}, hand)
     assert faces == (["bait"] * 4 + ["trap"] * 2) * 2
     assert agent.diagnostics()["hands:bait"] == 8 and agent.diagnostics()["hands:trap"] == 4
 
@@ -186,10 +185,8 @@ def test_the_insider_knows_how_we_adjusted():
     hero = create_agent("Experimental", "Hero", 5, {"strategy": "adaptive", "strategy_params": params})
     lbr = {"type": "LBR", "params": {"target": "adaptive", "target_params": params, "equity_samples": 6}}
     other = create_agent("Baiter", "B", 6, {"bait": {"type": "CallingStation"}, "trap": lbr, "hands": 30})
-    config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None}, lineup=[{"type": "TAG"}, {"type": "TAG"}])
     for hand in range(36):
-        play_hand(agents={0: hero, 1: other}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000}, game=config.game_info(),
-                  rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random(f"in-{hand}"), hand_id=hand, strict=True)
+        one_hand({0: hero, 1: other}, hand)
     trap = other.faces["trap"]
     assert trap.stats["broken_hands"] == 0, trap.last_error
     assert hero.strategy.stats["leaned"] > 0 and trap.shadow.stats["leaned"] > 0

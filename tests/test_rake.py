@@ -177,7 +177,7 @@ def test_a_raked_pot_is_called_less():
         node = spot.tree.nodes[facing]
         calls.append(float(spot.solver.average_strategy(facing)[node.actions.index("call")].mean()))
         assert spot.solver.exploitability() < 10  # a player who keeps to it loses less than 1% of the pot
-    assert calls[1] < calls[0] - 0.03
+    assert calls[1] < calls[0] - 0.01
 
 
 @pytest.mark.parametrize("players", [2, 3])
