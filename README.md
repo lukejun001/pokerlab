@@ -434,7 +434,7 @@ is the yardstick throughout.
 | River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
 | Flop spots (`solver/deepflop.py`, **default**: `deep_flop=[16,2,60]`) | **approximate**: the whole hand is solved from the flop on, for 16 of the 49 turn cards, 2 rivers for each, in 60 rounds; one bet size on the turn and river | if it may only check after the flop, it equals exact equity. See "How good is the flop play?" below |
 | Quick flop spots (`deep_flop=null`: the default before) | **approximate**: the street is solved exactly, its end is valued by a small network (`solver/leafmodel.py`; `flop_model=false` restores raw equity) trained on 8,000 solved turn-and-river spots | on held-out spots it explains 39% of the squared error that raw equity leaves (RMSE 0.32 to 0.25 of the pot), with almost no bias by hand group. Exploitability is exact for the simplified game only |
-| Turn spots (`solver/lookahead.py`, **default**; `turn_lookahead=false` restores equity leaves) | the turn solved together with the river: every river card, a one-size river betting tree under each turn leaf | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations). Together with the flop model: **+35 +/- 16 bb/100** over the previous default (14,000 duplicate hands in two matches on fresh deals). Apart, over 4,000 hands each: +15 +/- 27 for the lookahead, +14 +/- 29 for the flop model |
+| Turn spots (`solver/lookahead.py`, **default**; `turn_lookahead=false` restores equity leaves) | the turn solved together with the river: every river card, under each turn leaf a small river betting tree with one bet size and one raise | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations). Together with the flop model: **+35 +/- 16 bb/100** over the previous default (14,000 duplicate hands in two matches on fresh deals). Apart, over 4,000 hands each: +15 +/- 27 for the lookahead, +14 +/- 29 for the flop model |
 | Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
 | Deep-stack preflop | **model**: flop leaves use equity times a realization model (below; formerly a flat 90% for the out-of-position player, `oop_realization`) | results move a lot with that model; treat as a calibrated approximation, not a proven equilibrium |
 | Measured realization (`solver/realization.py`, **default**; `measured_preflop=false` restores the constant) | per preflop line and per hand class: each class's share of the pot at a flop-reaching leaf is calibrated to its realization (pot share over equity share) when the flop is solved with that line's ranges, iterated until preflop and flop agree. Stored for 100bb and 200bb; other depths use the constant | junk realizes less than its equity (93o in the big blind 0.70), aces in position about twice their raw share. At 100bb the solution now folds 18% of small blinds and defends 71% of big blinds against a 2.5x open (29% fold, 23% 3-bet, no jams); the constant model played 98% of small blinds and jammed 6% of big blinds for 100bb. Head-to-head: **+48.5 +/- 42 bb/100** over the constant model (2,000 duplicate hands, significant). A first version with one factor per line (no classes) measured +13 +/- 45. The 200bb factors were measured again on 28 December 2026 with turns and rivers played out (`--deep-flops`): the button now raises 85% of its hands (before: 56%, with 21% limps), and against the old factors, both seats on the same 40 sets of boards, every pot that sees a flop valued by a deep solve, the new ones won +2.3 +/- 1.0 bb/100 (one standard error). The same at 100bb came to +1.10 +/- 0.56 on 80 sets of boards, just short of the two standard errors asked for beforehand, so 100bb keeps its old factors |
@@ -969,6 +969,25 @@ the turn, with 12 river cards and one standard error (`results/between_streets`)
 
 About 2.1 of this comes from the turn play itself and remains with the best river play there is.
 
+That part was the river the turn solve expects. It used to have one bet size and no raise, so betting
+into somebody looked safer than it is. What a perfect opponent wins from our turn play alone, in percent
+of the pot, on 23 spots used to choose and 24 new ones to confirm (one standard error,
+`experiments/mac` on the branch `runs/mac`):
+
+| river in the turn solve | choosing | confirming | time |
+|---|---|---|---|
+| one bet size (before) | 1.29 +/- 0.18 | 1.66 +/- 0.29 | 1 |
+| the same, 300 iterations instead of 100 | 1.24 +/- 0.19 | | 3.0 |
+| two bet sizes | 1.50 +/- 0.18 | | 1.3 |
+| one bet size, all-in | 0.69 +/- 0.23 | | 1.7 |
+| **one bet size, one raise (now)** | 0.65 +/- 0.09 | **1.03 +/- 0.26** | 1.3 |
+| the bot's full river menu | 0.52 +/- 0.10 | | 3.6 |
+| the full menu, 300 iterations | 0.25 +/- 0.04 | | 10.3 |
+
+The rule, fixed first: the best way within three times the computing time, if it is better on the new
+spots by more than two standard errors. It is, by 0.64 +/- 0.08. The table with the gate above was
+measured before this change.
+
 The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
 Nothing tried so far is better. The gate needs to know what a hand was worth on this turn card,
@@ -1131,6 +1150,6 @@ is a compiled evaluator package (for example `phevaluator` or `eval7`) behind
   with a straddle are kept, but their positions are labeled as if unstraddled.
 - Imported hand histories are replayed on one core (about 170 hands/s).
 - The solver strategies are heads-up only by default, use a small bet-size
-  abstraction (33% and 75% pot bets, pot-size raises, all-in; one size on the
+  abstraction (33% and 75% pot bets, pot-size raises, all-in; one size and a raise on the
   river inside turn solves), and value the end of the flop with an approximate
   model.

@@ -32,9 +32,10 @@ from pokerlab.solver import compiled as ck
 from pokerlab.solver.ranges import COMBOS
 from pokerlab.solver.street import DECISION, LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
-# One bet size and no raises: river subtrees value the turn leaves, they are not played from
-# (the river is re-solved with the full menu when it comes).
-RIVER_SIZING = Sizing(bets=(0.75,), raises=(), max_raises=1, all_in=False)
+# River subtrees value the turn leaves, they are not played from (the river is re-solved with the full menu when it comes), so
+# they can be small. But the turn has to expect a raise: without one a bet on the river looks safer than it is. One bet size and
+# one raise halve what our turn play gives a perfect opponent (1.66 to 1.03% of the pot on 24 spots), for 1.3 times the work.
+RIVER_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in=False)
 DTYPE = np.float32  # river arrays: half the memory traffic; values go back to the turn as float64
 
 _C1 = np.array([c[0] for c in COMBOS])
