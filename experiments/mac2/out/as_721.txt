@@ -1,0 +1,1 @@
+721 spr 20 gap 0.26 {'old turn, fixed': 6.97, 'old turn, gate': 2.63, 'new turn, fixed': 2.41, 'new turn, gate': 1.41} 114s
