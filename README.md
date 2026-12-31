@@ -434,7 +434,7 @@ is the yardstick throughout.
 |---|---|---|
 | CFR / CFR+ (`solver/cfr.py`) | exact solver for small games | Kuhn: exploitability 0.0001 chips after 1,000 CFR+ iterations, value -1/18. Leduc: 0.005 chips after 500 iterations, value -0.0856 as published. The best-response code scores Kuhn's known equilibria at exactly 0 |
 | River spots (`solver/street.py`, `postflop.py`) | exact within the bet sizes in the tree | reproduces the textbook polarized river (bluff 1 per 2 value bets, call half the time); exploitability reported per solve, typically under 1% of the pot after 150 iterations |
-| Flop spots (`solver/deepflop.py`, **default**: `deep_flop=[16,2,60]`) | **approximate**: the whole hand is solved from the flop on, for 16 of the 49 turn cards, 2 rivers for each, in 60 rounds; one bet size on the turn and river | if it may only check after the flop, it equals exact equity. See "How good is the flop play?" below |
+| Flop spots (`solver/deepflop.py`, **default**: `deep_flop=[16,2,60]`) | **approximate**: the whole hand is solved from the flop on, for 16 of the 49 turn cards, 2 rivers for each, in 60 rounds; one bet size and a raise on the turn and river, on the turn also an all-in of up to three pots | if it may only check after the flop, it equals exact equity. See "How good is the flop play?" below |
 | Quick flop spots (`deep_flop=null`: the default before) | **approximate**: the street is solved exactly, its end is valued by a small network (`solver/leafmodel.py`; `flop_model=false` restores raw equity) trained on 8,000 solved turn-and-river spots | on held-out spots it explains 39% of the squared error that raw equity leaves (RMSE 0.32 to 0.25 of the pot), with almost no bias by hand group. Exploitability is exact for the simplified game only |
 | Turn spots (`solver/lookahead.py`, **default**; `turn_lookahead=false` restores equity leaves) | the turn solved together with the river: every river card, under each turn leaf a small river betting tree with one bet size and one raise | with a check-only river it reproduces the equity-leaf solution exactly; with river betting it converges (under 1% of the pot after 100 iterations). Together with the flop model: **+35 +/- 16 bb/100** over the previous default (14,000 duplicate hands in two matches on fresh deals). Apart, over 4,000 hands each: +15 +/- 27 for the lookahead, +14 +/- 29 for the flop model |
 | Push/fold preflop | exact (up to Monte Carlo noise in the class equity table) | 10bb: small blind shoves 58%, big blind calls 37%, matching published Nash charts |
@@ -497,7 +497,7 @@ compiles them, then they are cached). With full preflop ranges and 100
 iterations a solve takes about 0.6 s on the flop and on the turn and 0.1 s on
 the river with equity leaves (one core; real ranges are narrower). The two
 defaults cost more: the flop model makes a flop solve three to four times
-slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 2 to 8 s;
+slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 3 to 11 s;
 `table` and `pokerth` share it out over up to four cores, which about halves that. Use
 `gto?deep_flop=null&turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
 are solved once per process and cached.
@@ -541,7 +541,8 @@ flop in pots raised once and 0.43bb in re-raised ones, against an opponent who
 plays perfectly; people punish mistakes less. The yardstick itself is about 1% from
 settled, and has the bot's own bet sizes. On five of the flops
 other budgets gave up 1.8% (8 turns, 100 rounds), 1.5% (12, 80), 1.4% (16, 60: the default)
-and 1.0% (24, 80, for twice the time).
+and 1.0% (24, 80, for twice the time). This yardstick expected as little betting on later streets as the bot did,
+so it could not see what that costs; the next one can ("What the flop solve expects later" below).
 
 **Exploitability: local best response** (`results/bench_lbr.json`), also measured
 before the flop model, the turn lookahead and preflop exploitation. The two `exploit` rows are unreliable (LBR's shadow copy modeled the
@@ -1017,7 +1018,26 @@ settings for three (24 spots to choose, 24 new ones to confirm, 24 river cards, 
 
 Better by 0.48 +/- 0.20 on the new spots, though one very deep one (stacks of 20 pots) got 3.3 worse. With three
 players a turn solve takes 1.6 to 1.9 times as long, within the limit of 2 fixed beforehand. With four it can take 3.8
-times as long, so there it stays as it was. The flop was not measured and is unchanged too.
+times as long, so there it stays as it was. The flop with three or four players was not measured and is unchanged too.
+
+**What the flop solve expects later.** The same question for heads-up flops: it used to expect no all-in on the turn and no raise on the
+river. The yardstick here has all 49 turn cards with two other rivers each, the bot's own bets on the turn, and a bet, a raise and
+an all-in of up to three pots on the river. What a perfect opponent wins from our flop play alone, in percent of the pot, on 22 spots
+to choose and 22 new ones to confirm (ranges from the 200bb preflop solution, stacks of 2 to 19 pots, one standard error, `experiments/mac2` on the branch `runs/mac-2`):
+
+| the flop solve expects | choosing | confirming | time |
+|---|---|---|---|
+| one bet and a raise on the turn, one bet on the river (before) | 2.75 +/- 0.25 | 3.08 +/- 0.51 | 1 |
+| the same with a raise on the river | 2.78 +/- 0.23 | | 1.3 |
+| **that, and an all-in of up to three pots on the turn (now)** | 2.05 +/- 0.26 | **2.31 +/- 0.53** | 1.4 |
+| a river raise and two bet sizes on the turn | 2.74 +/- 0.23 | | 2.4 |
+| a river raise, 120 rounds instead of 60 | 2.50 +/- 0.22 | | 2.5 |
+| a river raise, 24 turn cards instead of 16 | 2.53 +/- 0.25 | | 1.8 |
+| a river raise, 32 turn cards with one river each | 2.76 +/- 0.35 | | 1.9 |
+
+Better by 0.77 +/- 0.13 on the new spots, more than the two standard errors asked for beforehand. Two spots in each set were left
+out because the yardstick itself had not settled there; all four point the same way. Unlike on the turn, it is the all-in that matters
+here and not the river raise: the turn is the next street, and a shove is what punishes a loose flop bet or call most.
 
 The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).

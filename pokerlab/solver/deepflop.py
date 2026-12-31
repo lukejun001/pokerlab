@@ -28,8 +28,9 @@ from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, river_sample
 from pokerlab.solver.postflop import ComboPayoffs
 from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
-TURN_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in=False)
-RIVER_SIZING = Sizing(bets=(0.75,), raises=(), max_raises=1, all_in=False)  # two streets away; a raise helped the turn solve, not measured here
+# What the flop solve expects later. Without the all-in on the turn, betting the flop into somebody who can still shove looked safer than it is.
+TURN_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in_most=3.0)
+RIVER_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in=False)
 TURNS, RIVERS = 16, 2
 _pool: ThreadPoolExecutor | None = None
 

@@ -411,6 +411,21 @@ def test_deep_flops_split_the_pot_and_converge():
     assert np.allclose((deep.average_strategy(0) * parts).sum(axis=0), deep._values(0, 0, reach[1], False), rtol=1e-3, atol=0.1)
 
 
+def test_a_flop_expects_a_shove_on_the_turn_and_a_raise_on_the_river():
+    from pokerlab.solver.deepflop import DeepFlopSolver
+
+    _, reach, combos, board, _ = _flop_spot()
+    for behind, shoves in ((1500.0, True), (2400.0, False)):  # the pot is 600: 2.5 and 4 pots behind
+        tree = build_street(600.0, (0.0, 0.0), (behind, behind), 0, Sizing(bets=(0.65,), raises=(), max_raises=1, all_in=False), 100)
+        deep = DeepFlopSolver(tree, reach, ComboPayoffs(combos[0], combos[1], board, 50), combos, board, (behind, behind), 2, 1)
+        turn = deep.after[0]
+        checked = next(i for i, leaf in enumerate(deep.leaves) if not any(tree.nodes[leaf].bets))
+        root = turn.flat.roots[checked]
+        most = max(turn.flat.bets[c, 0] for c in turn.flat.children[turn.flat.start[root]:][:turn.flat.n_act[root]])
+        assert (most == pytest.approx(behind)) == shoves
+        assert turn.sub.n_act.max() == 3  # a river bet is folded, called or raised
+
+
 def test_threads_do_not_change_a_deep_flop():
     from pokerlab.solver.deepflop import DeepFlopSolver, use_threads
 
