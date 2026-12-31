@@ -10,7 +10,7 @@ There is a blueprint for each of several stack depths (``data/blueprint_*``).
 Every decision uses the one nearest to the effective stack: the smaller of ours
 and the deepest one against us in the pot. Hands far from
 every solved depth are left to ``EquityStrategy``. With ``path`` only that file
-is used.
+is used. Files named ``blueprint_DEPTH_rake`` were trained with rake and are preferred at tables that take a similar one.
 
 A preflop raise far from every solved size (``SIMILAR``) is not translated: the
 hand is solved again from that raise on with the real sizes and stacks
@@ -53,7 +53,7 @@ from pokerlab.solver.resolve import Hand, Plan, resolve
 from pokerlab.strategies.adaptive import AdaptiveStrategy, human_style
 from pokerlab.strategies.base import Strategy
 from pokerlab.strategies.exploit import ExploitStrategy
-from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic
+from pokerlab.strategies.gto import GTOStrategy, pseudo_harmonic, table_rake
 from pokerlab.strategies.heuristic import EquityStrategy
 from pokerlab.strategies.multiway import MultiwayPlay
 
@@ -105,10 +105,17 @@ def load_blueprint(path: str) -> Blueprint:
     return Blueprint(path)
 
 
-@lru_cache(maxsize=1)
-def library() -> dict[float, str]:
-    """The packaged blueprints by stack depth in big blinds."""
-    return {float(p.stem.split("_")[1]): str(p) for p in DATA.glob("blueprint_*.npz")}
+@lru_cache(maxsize=2)
+def library(raked: bool = False) -> dict[float, str]:
+    """The packaged blueprints by stack depth in big blinds; ``raked``: those trained with rake where there are any."""
+    plain = {float(p.stem.split("_")[1]): str(p) for p in DATA.glob("blueprint_*.npz") if not p.stem.endswith("_rake")}
+    return plain | {float(p.stem.split("_")[1]): str(p) for p in DATA.glob("blueprint_*_rake.npz")} if raked else plain
+
+
+def takes_rake(obs: Observation) -> bool:
+    """Does the table take enough for the raked blueprints: half a big blind or more from a pot of 20? (They were trained with one.)"""
+    pot = 20.0 * obs.big_blind
+    return pot - table_rake(obs).left(pot) >= 0.5 * obs.big_blind
 
 
 def committed(obs: Observation) -> dict[int, float]:
@@ -264,7 +271,7 @@ class BlueprintStrategy(Strategy):
         self.stats: Counter = Counter()
         self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
         self.multiway = multiway
-        self.count_rake = count_rake  # as in ``GTOStrategy``, for the pots ``live`` solves; the stored strategy knows no rake
+        self.count_rake = count_rake  # as in ``GTOStrategy``, for the pots ``live`` solves; also: use a blueprint trained with rake if the table takes one
         self.live = MultiwayPlay(self, ahead=multiway_ahead) if multiway else None
         self.style = human_style(style, seed) if style else None  # a person's habits (``strategies.adaptive``)
         self.search = None
@@ -304,8 +311,8 @@ class BlueprintStrategy(Strategy):
         """Turn to the blueprint for this depth; False if there is none."""
         depth = max(self._depth(obs), 0.1)
         if not self.fixed:
-            nearest = min(library(), key=lambda d: abs(np.log(d / depth)))
-            self.blueprint = load_blueprint(library()[nearest])
+            packaged = library(self.count_rake and takes_rake(obs))
+            self.blueprint = load_blueprint(packaged[min(packaged, key=lambda d: abs(np.log(d / depth)))])
         solved = self.blueprint.spec["stack"]
         # Below about ten big blinds the game is all-in or fold, and the shallowest blueprint still plays it.
         return 0.6 < depth / solved < 1.7 or not self.fixed and depth < solved <= 12

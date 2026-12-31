@@ -130,6 +130,38 @@ def test_attacker_finds_the_best_response(boards, tmp_path):
     assert mean[5] == pytest.approx(value, abs=0.05)
 
 
+def test_rake_is_taken_from_called_chips_once_there_was_a_flop():
+    spec = GameSpec(rake=0.05, rake_cap=3.0)
+    tree = Tree.build(spec)
+    taken, paid = tree.paid.sum(axis=1) - tree.won(spec), np.sort(tree.paid, axis=1)
+    before = (tree.player == FOLDED_OUT) & (tree.street == 0)
+    assert before.any() and np.allclose(taken[before], 0)  # no flop, no drop
+    over = (tree.player < 0) & ~before
+    called = tree.paid.sum(axis=1) - (paid[:, -1] - paid[:, -2])  # an uncalled bet goes back whole
+    assert np.allclose(taken[over], np.minimum(0.05 * called[over], 3.0), atol=1e-3)
+    assert np.isclose(taken[over].max(), 3.0, atol=1e-3) and taken[over].min() > 0
+    assert np.allclose(tree.won(GameSpec()), tree.paid.sum(axis=1))
+
+
+def test_self_play_loses_the_rake_and_calls_less(boards, tmp_path):
+    """Two players who can only jam or fold: with a rake on called pots, fewer hands are worth it."""
+    game = dict(stack=10, seats=(4, 5), preflop_jam_only=True)
+    combos, called, trainers = np.bincount(ab.preflop_buckets()), [], []
+    for rake in (0.0, 0.1):
+        trainer = Trainer(GameSpec(**game, rake=rake), boards)
+        for _ in range(12):
+            trainer.batch(100_000, 1)
+        jam = trainer.tree.child[trainer.tree.start[0] + 1]
+        called.append(float(combos @ trainer.strategy(jam)[:, 1] / combos.sum()))
+        trainers.append(trainer)
+    assert called[1] < called[0] - 0.02
+    mean, _ = trainers[1].play([trainers[1].sums] * 6, 200_000, 1)
+    assert -2.0 < mean[4] + mean[5] < -0.05  # what is missing went to the house
+    trainers[1].save(tmp_path / "raked.npz")
+    with np.load(tmp_path / "raked.npz") as f:
+        assert GameSpec.load(str(f["spec"])).rake == 0.1
+
+
 def test_training_continues_from_a_checkpoint(boards, tmp_path):
     spec = GameSpec(stack=10, seats=(4, 5), preflop_jam_only=True)
     first = Trainer(spec, boards)

@@ -333,6 +333,26 @@ def test_blueprint_is_chosen_by_the_effective_stack(stacks, solved):
     assert (depth if near else None) == solved
 
 
+def test_raked_tables_use_a_blueprint_trained_with_rake(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pokerlab.strategies import blueprint as bp
+
+    for name in ("blueprint_45", "blueprint_100", "blueprint_100_rake"):
+        (tmp_path / f"{name}.npz").touch()
+    monkeypatch.setattr(bp, "DATA", tmp_path)
+    bp.library.cache_clear()
+    try:
+        stems = lambda raked: {d: p.replace("\\", "/").split("/")[-1] for d, p in bp.library(raked).items()}
+        assert stems(False) == {45.0: "blueprint_45.npz", 100.0: "blueprint_100.npz"}
+        assert stems(True) == {45.0: "blueprint_45.npz", 100.0: "blueprint_100_rake.npz"}
+    finally:
+        monkeypatch.undo()
+        bp.library.cache_clear()
+    table = lambda share, cap: SimpleNamespace(big_blind=50, game=SimpleNamespace(rake_percentage=share, rake_cap=cap))
+    assert [bp.takes_rake(table(*x)) for x in ((0.05, 150), (0.05, 20), (0.0, None), (0.01, None), (0.03, None))] == [True, False, False, False, True]
+
+
 def answer(strategy: str, action: str, hand: str, hand_id: int = 1) -> dict[str, float]:
     """How a strategy answers a preflop line at 200 big blinds: the odds of its actions."""
     from pokerlab.connectors.slumbot import observation, parse_action

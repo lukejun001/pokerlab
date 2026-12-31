@@ -16,6 +16,9 @@ this has no equilibrium guarantee.
 
 Threads share the regret tables without locks; the rare lost update is noise.
 
+With ``--rake 0.05 --rake-cap 3`` the house takes 5% of every pot that saw a flop, 3 big blinds at most, so the
+strategy learns which small edges a raked table no longer pays for.
+
 Train with ``python -m pokerlab.solver.blueprint --minutes 60 --out FILE``.
 
 ``--attack BLUEPRINT`` trains an attacker instead: every seat learns, on its own,
@@ -40,6 +43,7 @@ from numba import njit
 from pokerlab.solver import abstraction as ab
 from pokerlab.solver.compiled import _score7
 from pokerlab.solver.ranges import _CARD1, _CARD2
+from pokerlab.solver.street import Rake
 
 N = 6  # UTG HJ CO BTN SB BB
 POSTFLOP_ORDER = (4, 5, 0, 1, 2, 3)
@@ -70,6 +74,8 @@ class GameSpec:
                                    Sizes((0.75,), (ALL_IN,), 2))
     commit: float = 0.67  # postflop, a bet above this share of the stack behind is all-in
     preflop_raises: int = 4  # the last of them is always all-in
+    rake: float = 0.0  # the house's share of a pot that saw a flop, and the most it takes, in big blinds
+    rake_cap: float | None = None
 
     @classmethod
     def load(cls, text: str) -> GameSpec:
@@ -180,6 +186,13 @@ class Tree:
             count=count, child=np.array([x[2] for x in flat], np.int32),
             action=np.array([x[0] for x in flat], np.int8), to=np.array([x[1] for x in flat], np.float32))
 
+    def won(self, spec: GameSpec) -> np.ndarray:
+        """What the pot of every node pays if the hand ends there: all of it, less the rake once there was a flop."""
+        paid = np.sort(self.paid.astype(float), axis=1)
+        pot, uncalled = paid.sum(axis=1), paid[:, -1] - paid[:, -2]
+        flop = (self.street > 0) | (self.player == SHOWDOWN)  # all-in before the flop still deals one
+        return np.where(flop, Rake(spec.rake, spec.rake_cap).left(pot, uncalled), pot).astype(np.float32)
+
     def offsets(self, buckets: tuple[int, int, int, int]) -> tuple[np.ndarray, int]:
         """First table entry of every node; entries run over buckets, then actions."""
         size = np.array(buckets)[self.street] * self.count
@@ -256,10 +269,8 @@ def _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength):
 
 
 @njit(cache=True, nogil=True)
-def _payoff(player, live, paid, strength, p):
-    pot = np.float32(0)
-    for q in range(N):
-        pot += paid[q]
+def _payoff(player, live, pot, paid, strength, p):
+    """``pot``: what the winners share (``Tree.won``)."""
     if player == FOLDED_OUT:
         return pot - paid[p]
     best, winners = np.int64(-1), 0
@@ -285,7 +296,7 @@ def _match(table, at, n, probs):
 
 
 @njit(nogil=True)
-def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets, sums, rivals, bucket, strength,
+def _walk(i, p, player, street, live, paid, won, start, count, child, offset, regrets, sums, rivals, bucket, strength,
           work, depth):
     """Value of node ``i`` for ``p``, who tries every action; the others sample from their strategy.
 
@@ -312,14 +323,14 @@ def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets
         i = child[start[i] + chosen]
         q = player[i]
     if q < 0:
-        return _payoff(q, live[i], paid[i], strength, p)
+        return _payoff(q, live[i], won[i], paid[i], strength, p)
     n = count[i]
     at = offset[i] + np.int64(bucket[street[i], q]) * n
     probs, values = work[depth, 0], work[depth, 1]
     _match(regrets, at, n, probs)
     mean = np.float32(0)
     for a in range(n):
-        values[a] = _walk(child[start[i] + a], p, player, street, live, paid, start, count, child, offset,
+        values[a] = _walk(child[start[i] + a], p, player, street, live, paid, won, start, count, child, offset,
                           regrets, sums, rivals, bucket, strength, work, depth + 1)
         mean += probs[a] * values[a]
     for a in range(n):
@@ -328,7 +339,7 @@ def _walk(i, p, player, street, live, paid, start, count, child, offset, regrets
 
 
 @njit(nogil=True)
-def _train(seed, deals, seats, player, street, live, paid, start, count, child, offset, regrets, sums, rivals,
+def _train(seed, deals, seats, player, street, live, paid, won, start, count, child, offset, regrets, sums, rivals,
            cards, flop, pre_b, flop_b, turn_b, river_b):
     np.random.seed(seed)
     bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
@@ -336,12 +347,12 @@ def _train(seed, deals, seats, player, street, live, paid, start, count, child, 
     for _ in range(deals):
         _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength)
         for p in seats:
-            _walk(0, p, player, street, live, paid, start, count, child, offset, regrets, sums, rivals,
+            _walk(0, p, player, street, live, paid, won, start, count, child, offset, regrets, sums, rivals,
                   bucket, strength, work, 0)
 
 
 @njit(cache=True, nogil=True)
-def _play(seed, deals, player, street, live, paid, start, count, child, offsets, tables, cards, flop,
+def _play(seed, deals, player, street, live, paid, won, start, count, child, offsets, tables, cards, flop,
           pre_b, flop_b, turn_b, river_b):
     """Average result per deal of each seat when seat ``p`` plays ``tables[p]`` (sampled actions), and its spread."""
     np.random.seed(seed)
@@ -362,7 +373,7 @@ def _play(seed, deals, player, street, live, paid, start, count, child, offsets,
                     break
             i = child[start[i] + chosen]
         for p in range(N):
-            v = _payoff(player[i], live[i], paid[i], strength, p) if (live[i] >> p) & 1 else -paid[i, p]
+            v = _payoff(player[i], live[i], won[i], paid[i], strength, p) if (live[i] >> p) & 1 else -paid[i, p]
             total[p] += v
             square[p] += v * v
     return total, square
@@ -372,6 +383,7 @@ class Trainer:
     def __init__(self, spec: GameSpec, boards: Boards | None, seed: int = 0, buckets: int = ab.RIVER_BUCKETS) -> None:
         self.spec, self.boards, self.seed = spec, boards, seed
         self.tree = Tree.build(spec)
+        self.won = self.tree.won(spec)
         self.buckets = ab.bucket_sizes(buckets)
         self.offset, self.entries = self.tree.offsets(self.buckets)
         self.regrets = np.zeros(self.entries, np.float32)
@@ -380,7 +392,7 @@ class Trainer:
 
     def _tree(self) -> tuple:
         t = self.tree
-        return t.player, t.street, t.live, t.paid, t.start, t.count, t.child
+        return t.player, t.street, t.live, t.paid, self.won, t.start, t.count, t.child
 
     def _cards(self) -> tuple:
         b = self.boards
@@ -540,6 +552,8 @@ def main() -> None:
     parser.add_argument("--flops", type=int, default=1500)
     parser.add_argument("--runouts", type=int, default=20)
     parser.add_argument("--buckets", type=int, default=ab.RIVER_BUCKETS, help="groups of hands on every street after the flop")
+    parser.add_argument("--rake", type=float, default=0.0, help="the house's share of a pot that saw a flop")
+    parser.add_argument("--rake-cap", type=float, help="the most it takes from one pot, in big blinds")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--attack", type=Path, help="train a best response to this blueprint instead")
     parser.add_argument("--start", type=Path, help="with --attack: the checkpoint of the blueprint's training")
@@ -547,7 +561,8 @@ def main() -> None:
     args = parser.parse_args()
     t = time.time()
     trainer = Attacker(args.attack, None) if args.attack else Trainer(
-        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises), None, buckets=args.buckets)
+        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises,
+                 rake=args.rake, rake_cap=args.rake_cap), None, buckets=args.buckets)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
     elif args.attack and args.start:
