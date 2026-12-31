@@ -712,6 +712,23 @@ whole limit and no longer takes balanced players for unusual ones. What this doe
 one (the exact limits are in the first table), and people who adapt over thousands of hands were
 not tested.
 
+**How much to risk.** A third attack with 50 new hidden players and five new trappers (three of them know the
+strategy and the limit in use) put limits of 2, 5 and 10% of the pot side by side on the same cards
+(`experiments/attack3.json` on the branch `runs/mac-3`, 99,200 hands, bb/100 with one standard error):
+
+| opponents | gto | limit 2% | limit 5% | limit 10% |
+|---|---|---|---|---|
+| 50 hidden players | +30 | +55 | +79 | +104 |
+| the same, ahead of gto | | **+25.2 +/- 7.5** | **+49.4 +/- 10.0** | **+74.3 +/- 14.1** |
+| the same, ahead of the 2% limit | | | **+24.2 +/- 6.4** | **+49.1 +/- 10.3** |
+| five trappers, ahead of gto | | +44.0 +/- 16.9 | +55.8 +/- 21.7 | +94.0 +/- 19.7 |
+| the GTO strategy itself, ahead of gto | | +16 +/- 38 | +9 +/- 49 | +17 +/- 44 |
+
+By the rules fixed beforehand all three limits are sound, and 5 and 10% are better than 2%. None of the
+trappers did better against a player with a limit than against `gto`. That is no proof against a perfect
+opponent, who can win up to the limit on a street once it has seen how the player adjusts; against
+balanced opponents the numbers are too coarse to say anything.
+
 **Playing like a person.** `adaptive?style=pro` (or `regular`, `casual`) plays round bet sizes,
 has habits of its own (drawn from the seed), makes its usual choice with the same hand in the
 same kind of spot part of the time, and sometimes takes a play that is only about as good as the
