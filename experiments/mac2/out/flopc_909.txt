@@ -1,0 +1,3 @@
+yardstick gap 0.13, 58s
+now: 16 turns, 60 iterations: 2.06 (1.4s), 122s
+that, turn all-in to 3 pots: 0.84 (2.3s), 198s

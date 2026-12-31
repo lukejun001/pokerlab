@@ -1,0 +1,6 @@
+22 spots, percent of the pot
+  now: 16 turns, 60 iterations      3.08 +- 0.51      3.2s (1.0x)
+  that, turn all-in to 3 pots       2.31 +- 0.53      4.4s (1.4x)   better than the first by +0.77 +- 0.13
+  apart, spot 907: the long solve is still 1.23 off; now: 16 turns, 60 iterations 2.38, that, turn all-in to 3 pots 1.55
+  apart, spot 919: the long solve is still 1.22 off; now: 16 turns, 60 iterations 2.01, that, turn all-in to 3 pots 1.54
+verdict: that, turn all-in to 3 pots replaces today's way
