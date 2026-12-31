@@ -1,6 +1,9 @@
 import numpy as np
 import pytest
 
+from pokerlab.engine.cards import parse_cards
+from pokerlab.simulation.configurations import SimulationConfig
+from pokerlab.simulation.controller import run_chunk
 from pokerlab.solver import abstraction as ab
 from pokerlab.solver.blueprint import (CALL, FOLD, FOLDED_OUT, RAISE, SHOWDOWN, Attacker, Boards, GameSpec, Trainer,
                                        Tree)
@@ -172,3 +175,23 @@ def test_strategy_plays_whole_hands_from_a_saved_blueprint(boards, tmp_path):
     counts = result["Hero"]
     assert counts["blueprint preflop"] > 30
     assert not any("out of step" in k for k in counts), counts
+
+
+def test_a_strategy_brings_its_own_number_of_hand_groups(tmp_path, monkeypatch):
+    """Eighty groups are the default; a file trained with others is played with those."""
+    monkeypatch.setattr(ab, "DATA", tmp_path / "buckets.npz")
+    np.savez(tmp_path / "buckets_12.npz", flop=ab.fit_centres(3, 12, 6, steps=3), turn=ab.fit_centres(4, 12, 6, steps=3))
+    trainer = Trainer(GameSpec(stack=10), Boards.sample(20, 4, seed=1, buckets=12), buckets=12)
+    trainer.batch(4000, 1)
+    trainer.save(tmp_path / "small.npz")
+    assert trainer.buckets == (169, 12, 12, 12) and trainer.boards.river_buckets[trainer.boards.river_buckets < 255].max() == 11
+    board = parse_cards("Kd8h4c2s9d")
+    for cards in (3, 4, 5):
+        groups = ab.board_buckets(board[:cards], 12)
+        assert set(np.unique(groups)) <= {*range(12), 255} and len(np.unique(groups)) > 6
+
+    config = SimulationConfig(players=6, starting_stack_bb=10, hands=40, rake={"percentage": 0, "cap": None}, lineup=[
+        {"type": "Experimental", "id": "Hero", "params": {"strategy": "blueprint", "strategy_params": {"path": str(tmp_path / "small.npz")}}}, {"type": "TAG"}])
+    played = run_chunk(config, 0, 0, 40)
+    assert not played.stats.table.error_samples
+    assert sum(v for k, v in played.diagnostics["Hero"].items() if k.startswith("blueprint ")) > 20

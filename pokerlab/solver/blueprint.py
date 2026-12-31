@@ -201,9 +201,9 @@ class Boards:
     river_buckets: np.ndarray
 
     @classmethod
-    def sample(cls, flops: int, runouts: int, seed: int = 0) -> Boards:
+    def sample(cls, flops: int, runouts: int, seed: int = 0, buckets: int = ab.RIVER_BUCKETS) -> Boards:
         rng = np.random.default_rng(seed)
-        centres = ab.load_centres()
+        centres = ab.load_centres(buckets)
         cards = np.empty((flops, runouts, 5), np.int64)
         for f in range(flops):
             deck = rng.permutation(52)
@@ -214,7 +214,7 @@ class Boards:
         return cls(cards, np.repeat(np.arange(flops), runouts),
                    ab.assign_boards(_CARD1, _CARD2, cards[::runouts, :3].copy(), ab.EDGES, centres[3]),
                    ab.assign_boards(_CARD1, _CARD2, cards[:, :4].copy(), ab.EDGES, centres[4]),
-                   ab.river_boards(_CARD1, _CARD2, cards, ab.RIVER_BUCKETS))
+                   ab.river_boards(_CARD1, _CARD2, cards, buckets))
 
 
 @njit(cache=True, nogil=True)
@@ -369,10 +369,10 @@ def _play(seed, deals, player, street, live, paid, start, count, child, offsets,
 
 
 class Trainer:
-    def __init__(self, spec: GameSpec, boards: Boards | None, seed: int = 0) -> None:
+    def __init__(self, spec: GameSpec, boards: Boards | None, seed: int = 0, buckets: int = ab.RIVER_BUCKETS) -> None:
         self.spec, self.boards, self.seed = spec, boards, seed
         self.tree = Tree.build(spec)
-        self.buckets = ab.bucket_sizes()
+        self.buckets = ab.bucket_sizes(buckets)
         self.offset, self.entries = self.tree.offsets(self.buckets)
         self.regrets = np.zeros(self.entries, np.float32)
         self.sums = np.zeros(self.entries, np.float32)
@@ -465,8 +465,8 @@ class Attacker(Trainer):
     def __init__(self, path: str | Path, boards: Boards | None, seed: int = 0, floor: float = 0.04,
                  prior: float = 1.0) -> None:
         with np.load(path) as f:
-            spec, target = GameSpec.load(str(f["spec"])), f["probs"]
-        super().__init__(spec, boards, seed)
+            spec, target, buckets = GameSpec.load(str(f["spec"])), f["probs"], int(f["buckets"][3])
+        super().__init__(spec, boards, seed, buckets)
         if len(target) != self.entries:
             raise ValueError(f"{path}: the strategy does not fit its tree")
         _drop_rare(target, self.offset, np.array(self.buckets)[self.tree.street], self.tree.count, floor)
@@ -539,6 +539,7 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=2_000_000)
     parser.add_argument("--flops", type=int, default=1500)
     parser.add_argument("--runouts", type=int, default=20)
+    parser.add_argument("--buckets", type=int, default=ab.RIVER_BUCKETS, help="groups of hands on every street after the flop")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--attack", type=Path, help="train a best response to this blueprint instead")
     parser.add_argument("--start", type=Path, help="with --attack: the checkpoint of the blueprint's training")
@@ -546,12 +547,12 @@ def main() -> None:
     args = parser.parse_args()
     t = time.time()
     trainer = Attacker(args.attack, None) if args.attack else Trainer(
-        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises), None)
+        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises), None, buckets=args.buckets)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
     elif args.attack and args.start:
         trainer.start_from(args.start)
-    trainer.boards = Boards.sample(args.flops, args.runouts, seed=5 + trainer.batches)  # new boards every session
+    trainer.boards = Boards.sample(args.flops, args.runouts, seed=5 + trainer.batches, buckets=trainer.buckets[3])  # new every session
     print(f"{len(trainer.tree.player):,} nodes, {trainer.entries:,} entries, set up in {time.time() - t:.0f}s", flush=True)
 
     def store() -> None:

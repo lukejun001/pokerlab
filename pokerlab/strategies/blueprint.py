@@ -416,7 +416,7 @@ class BlueprintStrategy(Strategy):
         if line.broken or line.odd or line.extra:
             return None
         tree, seat_at = self.blueprint.tree, {p: s for s, p in line.place.items()}
-        bucket = np.minimum(board_buckets(obs.board[: 2 + street]), self.blueprint.buckets[street] - 1)  # 255: not dealt
+        bucket = np.minimum(board_buckets(obs.board[: 2 + street], self.blueprint.buckets[3]), self.blueprint.buckets[street] - 1)  # 255: not dealt
         out = {s: np.ones(len(bucket)) for s in line.place}
         for node, edge in line.path:
             if tree.street[node] == street and tree.player[node] in seat_at:
@@ -445,7 +445,7 @@ class BlueprintStrategy(Strategy):
             self.stats[f"fallback {street}: {reason}"] += 1
             return None
         self.stats[f"blueprint {street}"] += 1
-        bucket = board_buckets(obs.board)[combo_index(obs.hole_cards)]
+        bucket = board_buckets(obs.board, self.blueprint.buckets[3])[combo_index(obs.hole_cards)]
         probs = self.blueprint.strategy(line.node)[bucket]
         probs = np.where(probs < self.min_probability, 0, probs)
         edges = list(self.blueprint.edges(line.node))

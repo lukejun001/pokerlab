@@ -7,8 +7,9 @@ flush draw and a weak pair with the same average equity land in different
 buckets. Flop and turn buckets are k-means clusters of those distributions
 (compared as cumulative histograms, so near misses count as near).
 
-Buckets are numbered from weak to strong. The cluster centres are stored in
-``data/buckets.npz``; rebuild with ``python -m pokerlab.solver.abstraction``.
+Buckets are numbered from weak to strong. The cluster centres for 80 buckets a street are stored in
+``data/buckets.npz``, others (at most 250) in ``data/buckets_N.npz``; build them with
+``python -m pokerlab.solver.abstraction --buckets N``. A strategy says how many it uses.
 """
 
 from __future__ import annotations
@@ -243,27 +244,35 @@ def fit_centres(street_cards: int, buckets: int, boards: int, seed: int = 0, ste
     return centres[np.argsort(centres.sum(axis=1))]
 
 
-@lru_cache(maxsize=1)
-def load_centres(path: Path = DATA) -> dict[int, np.ndarray]:
+@lru_cache(maxsize=4)
+def _load(path: Path) -> dict[int, np.ndarray]:
     with np.load(path) as f:
         return {3: f["flop"], 4: f["turn"]}
 
 
-def bucket_sizes() -> tuple[int, int, int, int]:
-    centres = load_centres()
-    return len(CLASSES), len(centres[3]), len(centres[4]), RIVER_BUCKETS
+def centres_path(buckets: int = RIVER_BUCKETS) -> Path:
+    return DATA if buckets == RIVER_BUCKETS else DATA.with_name(f"buckets_{buckets}.npz")
+
+
+def load_centres(buckets: int = RIVER_BUCKETS) -> dict[int, np.ndarray]:
+    return _load(centres_path(buckets))
+
+
+def bucket_sizes(buckets: int = RIVER_BUCKETS) -> tuple[int, int, int, int]:
+    centres = load_centres(buckets)
+    return len(CLASSES), len(centres[3]), len(centres[4]), buckets
 
 
 @lru_cache(maxsize=512)
-def board_buckets(board: tuple[int, ...]) -> np.ndarray:
+def board_buckets(board: tuple[int, ...], buckets: int = RIVER_BUCKETS) -> np.ndarray:
     """Bucket of every combo on one board (255 where it collides). Runs on one thread, unlike the batch versions."""
     if not board:
         return preflop_buckets()
     cards, out = np.array(sorted(board), dtype=np.int64), np.empty(len(_CARD1), np.uint8)
     if len(board) == 5:
-        _assign_river(_CARD1, _CARD2, cards, RIVER_BUCKETS, out)
+        _assign_river(_CARD1, _CARD2, cards, buckets, out)
     else:
-        _assign(_CARD1, _CARD2, cards, EDGES, load_centres()[len(board)], out)
+        _assign(_CARD1, _CARD2, cards, EDGES, load_centres(buckets)[len(board)], out)
     return out
 
 
@@ -271,9 +280,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Fit and store the flop and turn buckets.")
     parser.add_argument("--buckets", type=int, default=80)
     args = parser.parse_args()
+    if not 2 <= args.buckets <= 250:
+        parser.error("2 to 250 buckets: they are stored in one byte, and 255 marks a hand that cannot be held")
     flop = fit_centres(3, args.buckets, 400, seed=1)
     turn = fit_centres(4, args.buckets, 600, seed=2)
-    np.savez_compressed(DATA, flop=flop, turn=turn)
+    np.savez_compressed(centres_path(args.buckets), flop=flop, turn=turn)
 
 
 if __name__ == "__main__":
