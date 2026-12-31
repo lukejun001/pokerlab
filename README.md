@@ -992,6 +992,15 @@ A second round, on 24 other spots, asked whether an all-in helps once there is a
 without, 0.83 +/- 0.20 with one of up to three pots, 0.84 up to one and a half). Two bet sizes with raise and all-in came
 out 0.14 +/- 0.05 lower for 2.1 times the work, just over the limit of 2 fixed beforehand, so the turn stays as it is.
 
+Turn and river together, as in the table with the gate, on 23 new spots (percent of the pot, one standard error):
+
+| turn solve | ranges taken for granted | with the gate |
+|---|---|---|
+| expects one river bet (before) | 6.60 +/- 1.04 | 2.86 +/- 0.37 |
+| expects a bet and a raise (now) | 3.56 +/- 0.89 | **2.01 +/- 0.34** |
+
+So the new turn solve wins back 0.85 +/- 0.16 as the bot plays, and the gate is still worth 1.55 +/- 0.56.
+
 The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
 Nothing tried so far is better. The gate needs to know what a hand was worth on this turn card,
