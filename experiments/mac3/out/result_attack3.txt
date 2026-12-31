@@ -1,0 +1,30 @@
+50 hidden players: gto +29.6, 2% +54.8, 5% +79.0, 10% +103.9
+     2% minus gto  +25.2 +- 7.5 (+3.4 SE)
+     5% minus gto  +49.4 +- 10.0 (+5.0 SE)
+    10% minus gto  +74.3 +- 14.1 (+5.3 SE)
+     5% minus 2%   +24.2 +- 6.4 (+3.8 SE)
+    10% minus 2%   +49.1 +- 10.3 (+4.8 SE)
+five baiters: gto +41.5, 2% +85.4, 5% +97.3, 10% +135.5
+     2% minus gto  +44.0 +- 16.9 (+2.6 SE)
+     5% minus gto  +55.8 +- 21.7 (+2.6 SE)
+    10% minus gto  +94.0 +- 19.7 (+4.8 SE)
+     5% minus 2%   +11.8 +- 8.3 (+1.4 SE)
+    10% minus 2%   +50.1 +- 9.1 (+5.5 SE)
+insiders: gto +29.2, 2% +83.7, 5% +94.4, 10% +130.5
+     2% minus gto  +54.6 +- 21.8 (+2.5 SE)
+     5% minus gto  +65.2 +- 28.0 (+2.3 SE)
+    10% minus gto +101.3 +- 25.4 (+4.0 SE)
+     5% minus 2%   +10.6 +- 10.7 (+1.0 SE)
+    10% minus 2%   +46.8 +- 11.8 (+4.0 SE)
+pure GTO: gto -1.6, 2% +14.1, 5% +7.1, 10% +15.6
+     2% minus gto  +15.8 +- 37.8 (+0.4 SE)
+     5% minus gto   +8.7 +- 48.5 (+0.2 SE)
+    10% minus gto  +17.2 +- 44.0 (+0.4 SE)
+     5% minus 2%    -7.1 +- 18.5 (-0.4 SE)
+    10% minus 2%    +1.4 +- 20.4 (+0.1 SE)
+limit 2%: SOUND
+limit 5%: SOUND
+limit 10%: SOUND
+limit 5%: BETTER than 2%
+limit 10%: BETTER than 2%
+296 blocks, problems 0, 24.6 core hours
