@@ -1,0 +1,5 @@
+  200bb class round 1: mean |measured - model| share 0.0995  (3677s)
+  200bb class round 2: mean |measured - model| share 0.0885  (3641s)
+  200bb class round 3: mean |measured - model| share 0.0952  (3453s)
+  200bb class round 4: mean |measured - model| share 0.1083  (3850s)
+wrote experiments/mac2/out/cal_200.json (200bb)

@@ -1,0 +1,5 @@
+  100bb class round 1: mean |measured - model| share 0.0803  (3170s)
+  100bb class round 2: mean |measured - model| share 0.0822  (3108s)
+  100bb class round 3: mean |measured - model| share 0.0717  (3013s)
+  100bb class round 4: mean |measured - model| share 0.1001  (2985s)
+wrote experiments/mac2/out/cal_100.json (100bb)

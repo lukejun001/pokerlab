@@ -1,0 +1,11 @@
+22 spots, percent of the pot
+  now: 16 turns, 60 iterations      2.75 +- 0.25      5.0s (1.0x)
+  river with a raise                2.78 +- 0.23      6.7s (1.3x)   better than the first by -0.03 +- 0.04
+  that, turn all-in to 3 pots       2.05 +- 0.26      7.0s (1.4x)   better than the first by +0.70 +- 0.21
+  river raise, two turn sizes       2.74 +- 0.23     11.9s (2.4x)   better than the first by +0.01 +- 0.07
+  river raise, 120 iterations       2.50 +- 0.22     12.5s (2.5x)   better than the first by +0.25 +- 0.12
+  river raise, 32 turns, 1 river    2.76 +- 0.35      9.3s (1.9x)   better than the first by -0.01 +- 0.30
+  river raise, 24 turns             2.53 +- 0.25      9.2s (1.8x)   better than the first by +0.22 +- 0.24
+  apart, spot 813: the long solve is still 1.19 off; now: 16 turns, 60 iterations 2.11, river with a raise 2.10, that, turn all-in to 3 pots 2.03, river raise, two turn sizes 2.15, river raise, 120 iterations 1.94, river raise, 32 turns, 1 river 2.37, river raise, 24 turns 2.10
+  apart, spot 816: the long solve is still 1.02 off; now: 16 turns, 60 iterations 2.32, river with a raise 2.24, that, turn all-in to 3 pots 1.89, river raise, two turn sizes 2.25, river raise, 120 iterations 2.25, river raise, 32 turns, 1 river 2.15, river raise, 24 turns 2.41
+candidate: that, turn all-in to 3 pots

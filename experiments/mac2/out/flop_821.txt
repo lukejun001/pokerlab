@@ -1,0 +1,8 @@
+yardstick gap 0.13, 84s
+now: 16 turns, 60 iterations: 3.08 (2.9s), 175s
+river with a raise: 3.31 (3.6s), 279s
+that, turn all-in to 3 pots: 1.72 (4.0s), 380s
+river raise, two turn sizes: 2.82 (6.2s), 480s
+river raise, 120 iterations: 3.46 (6.0s), 578s
+river raise, 32 turns, 1 river: 2.98 (5.0s), 675s
+river raise, 24 turns: 2.75 (5.1s), 779s

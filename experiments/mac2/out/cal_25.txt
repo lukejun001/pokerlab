@@ -1,0 +1,5 @@
+  25bb class round 1: mean |measured - model| share 0.0779  (1632s)
+  25bb class round 2: mean |measured - model| share 0.0646  (1511s)
+  25bb class round 3: mean |measured - model| share 0.0510  (1429s)
+  25bb class round 4: mean |measured - model| share 0.0506  (1454s)
+wrote experiments/mac2/out/cal_25.json (25bb)
