@@ -50,6 +50,7 @@ def table_summary(result: BatchResult) -> dict[str, Any]:
         "players": cfg.players,
         "blinds": [cfg.small_blind, cfg.big_blind],
         "starting_stack": cfg.starting_stack,
+        "stack_range_bb": cfg.stack_range_bb,
         "mode": cfg.mode,
         "rake": cfg.rake,
         "seed": cfg.seed,
@@ -105,6 +106,7 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
     summary = table_summary(result)
     agents = agent_table(result)
     hero = hero or next((s.agent_id for s in result.stats.agents.values() if s.archetype == "Experimental"), None)
+    stacks = "{:g} to {:g}bb".format(*cfg.stack_range_bb) if cfg.stack_range_bb else f"{cfg.starting_stack_bb:g}bb"
     lines = [
         "",
         "POKER AI SIMULATION REPORT",
@@ -112,7 +114,7 @@ def render_report(result: BatchResult, hero: str | None = None) -> str:
         f"Experiment:        {cfg.name}",
         f"Hands completed:   {summary['hands_completed']:,}",
         f"Players:           {cfg.players}",
-        f"Blinds:            {cfg.small_blind}/{cfg.big_blind} chips, stacks {cfg.starting_stack_bb:g}bb ({cfg.mode})",
+        f"Blinds:            {cfg.small_blind}/{cfg.big_blind} chips, stacks {stacks} ({cfg.mode})",
         f"Rake:              {describe_rake(cfg.rake, cfg.big_blind)}",
         f"Seed:              {cfg.seed}",
     ]

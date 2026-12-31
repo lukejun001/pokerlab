@@ -98,6 +98,7 @@ def _hand_log_entry(result: HandResult, names: dict[int, str]) -> dict:
         "button": result.button_seat,
         "players": {str(s): names[s] for s in result.seats},
         "positions": {str(s): p for s, p in result.positions.items()},
+        "stacks": {str(s): v for s, v in result.starting_stacks.items()},
         "hole_cards": {str(s): cards_str(c) for s, c in result.hole_cards.items()},
         "board": cards_str(result.board),
         "actions": [[a.seat, int(a.street), a.type.value, a.amount] for a in result.actions],
@@ -198,7 +199,7 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
                     stats.table.session_resets += 1
                     active = list(range(n))
             else:
-                stacks = dict.fromkeys(range(n), starting_stack)
+                stacks = config.deal_stacks(hand_id)
                 active = list(range(n))
 
             button = hand_id % n

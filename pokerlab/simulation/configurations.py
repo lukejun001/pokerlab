@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,9 @@ class SimulationConfig:
     small_blind: int = 25
     big_blind: int = 50
     starting_stack_bb: float = 100
+    # Uneven tables: every deal draws each seat's stack between these two, evenly on a log scale (independent mode only).
+    # With ``duplicate`` the stacks stay with the seats, so every agent plays each of them once.
+    stack_range_bb: list[float] | None = None
     mode: str = "independent"  # independent | continuous
     rebuy_enabled: bool = True
     rebuy_below_bb: float = 40  # continuous mode: top up when a stack drops below this
@@ -72,6 +76,11 @@ class SimulationConfig:
             raise ValueError(f"luck_adjust must be true, false or choices, not {self.luck_adjust!r}")
         if self.duplicate and self.mode != "independent":
             raise ValueError("duplicate mode needs mode: independent")
+        if self.stack_range_bb is not None:
+            if self.mode != "independent":
+                raise ValueError("stack_range_bb needs mode: independent")
+            if len(self.stack_range_bb) != 2 or not 1 <= self.stack_range_bb[0] <= self.stack_range_bb[1]:
+                raise ValueError("stack_range_bb must be [smallest, biggest], at least one big blind")
         if self.hands < 1 or self.chunk_size < 1:
             raise ValueError("hands and chunk_size must be positive")
         self.lineup = resize_lineup(self.lineup, self.players or len(self.lineup))
@@ -81,6 +90,13 @@ class SimulationConfig:
     @property
     def starting_stack(self) -> int:
         return int(round(self.starting_stack_bb * self.big_blind))
+
+    def deal_stacks(self, hand_id: int) -> dict[int, int]:
+        """Every seat's stack for one deal of independent hands."""
+        if self.stack_range_bb is None:
+            return dict.fromkeys(range(self.players), self.starting_stack)
+        (low, high), rng = self.stack_range_bb, random.Random(f"{self.seed}-stacks-{hand_id}")
+        return {seat: round(low * (high / low) ** rng.random() * self.big_blind) for seat in range(self.players)}
 
     def rake_config(self) -> RakeConfig:
         return RakeConfig.from_dict(self.rake)

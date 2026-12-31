@@ -201,6 +201,24 @@ def test_duplicate_mode_is_deterministic_across_workers():
     assert summaries(one) == summaries(many)
 
 
+def test_uneven_stacks_stay_with_the_seats_of_a_deal(tmp_path):
+    config = small(players=3, hands=60, chunk_size=20, duplicate=True, stack_range_bb=[10, 200], hand_log=True)
+    dealt = [config.deal_stacks(h) for h in range(60)]
+    assert dealt == [config.deal_stacks(h) for h in range(60)] and len({tuple(d.values()) for d in dealt}) == 60
+    sizes = [s / config.big_blind for d in dealt for s in d.values()]
+    assert min(sizes) >= 10 and max(sizes) <= 200 and sum(s < 45 for s in sizes) in range(65, 116)  # about half of 180
+    result = run_batch(config, progress=False, log_dir=tmp_path)
+    logged = [json.loads(line) for f in tmp_path.rglob("hands_chunk_*.jsonl") for line in open(f, encoding="utf-8")]
+    assert len(logged) == 180
+    for hand in logged:
+        assert {int(s): v for s, v in hand["stacks"].items()} == dealt[hand["hand"]]
+    assert sum(s.net for s in result.stats.agents.values()) == -result.stats.table.rake
+    assert "stacks 10 to 200bb" in render_report(result)
+    for bad in ({"stack_range_bb": [200, 10]}, {"stack_range_bb": [10]}, {"stack_range_bb": [10, 200], "mode": "continuous"}):
+        with pytest.raises(ValueError):
+            small(**bad)
+
+
 def test_duplicate_requires_independent_mode():
     with pytest.raises(ValueError):
         small(duplicate=True, mode="continuous")

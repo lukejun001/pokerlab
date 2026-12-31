@@ -1,0 +1,65 @@
+{
+ "name": "uneven-stacks",
+ "configs": [
+  {
+   "players": 6,
+   "seed": 6160,
+   "hands": 1500,
+   "chunk_size": 10,
+   "stack_range_bb": [
+    15,
+    200
+   ],
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "exploit"
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "Seat1",
+     "params": {
+      "strategy": "blueprint"
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "Seat2",
+     "params": {
+      "strategy": "blueprint"
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "Seat3",
+     "params": {
+      "strategy": "blueprint"
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "Seat4",
+     "params": {
+      "strategy": "blueprint"
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "Seat5",
+     "params": {
+      "strategy": "blueprint"
+     }
+    }
+   ]
+  }
+ ]
+}
