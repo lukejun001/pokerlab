@@ -1,0 +1,8 @@
+  25bb round 1: call,check 0.896, call,raise:350,call 1.057, call,raise:350,raise:1050,call 0.832, raise:250,call 0.886  (5s)
+  25bb round 2: call,check 0.863, call,raise:350,call 1.025, raise:250,call 0.855  (4s)
+  25bb round 3: call,check 0.892, call,raise:350,call 1.043, raise:250,call 0.861  (5s)
+  25bb class round 1: mean |measured - model| share 0.0900  (119s)
+  25bb class round 2: mean |measured - model| share 0.0801  (113s)
+  25bb class round 3: mean |measured - model| share 0.0780  (112s)
+  25bb class round 4: mean |measured - model| share 0.0777  (107s)
+wrote experiments/mac/out/preflop_25.json (25bb)

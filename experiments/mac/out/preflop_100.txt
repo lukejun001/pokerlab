@@ -1,0 +1,8 @@
+  100bb round 1: call,check 0.946, call,raise:350,call 1.064, call,raise:350,raise:1050,call 0.871, raise:250,call 0.895, raise:250,raise:750,call 1.068, raise:250,raise:750,raise:1725,call 0.683  (7s)
+  100bb round 2: call,check 0.883, call,raise:350,call 1.064, call,raise:350,raise:1050,call 0.918, raise:250,call 0.835, raise:250,raise:750,call 1.042, raise:250,raise:750,raise:1725,call 0.716  (7s)
+  100bb round 3: call,check 0.962, call,raise:350,call 1.172, call,raise:350,raise:1050,call 0.913, raise:250,call 0.895, raise:250,raise:750,call 1.041, raise:250,raise:750,raise:1725,call 0.788  (6s)
+  100bb class round 1: mean |measured - model| share 0.0866  (226s)
+  100bb class round 2: mean |measured - model| share 0.0870  (211s)
+  100bb class round 3: mean |measured - model| share 0.0906  (172s)
+  100bb class round 4: mean |measured - model| share 0.0934  (143s)
+wrote experiments/mac/out/preflop_100.json (100bb)

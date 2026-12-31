@@ -1,0 +1,8 @@
+  50bb round 1: call,check 0.917, call,raise:350,call 1.050, call,raise:350,raise:1050,call 0.813, raise:250,call 0.877, raise:250,raise:750,call 1.047, raise:250,raise:750,raise:1725,call 0.605  (6s)
+  50bb round 2: call,check 0.868, call,raise:350,call 1.048, call,raise:350,raise:1050,call 0.912, raise:250,call 0.858, raise:250,raise:750,call 1.052, raise:250,raise:750,raise:1725,call 0.582  (6s)
+  50bb round 3: call,check 0.902, call,raise:350,call 1.136, call,raise:350,raise:1050,call 1.002, raise:250,call 0.888, raise:250,raise:750,call 1.045, raise:250,raise:750,raise:1725,call 0.573  (5s)
+  50bb class round 1: mean |measured - model| share 0.1033  (154s)
+  50bb class round 2: mean |measured - model| share 0.0880  (150s)
+  50bb class round 3: mean |measured - model| share 0.0904  (139s)
+  50bb class round 4: mean |measured - model| share 0.0842  (122s)
+wrote experiments/mac/out/preflop_50.json (50bb)
