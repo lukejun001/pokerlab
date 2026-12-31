@@ -1,0 +1,4065 @@
+{
+ "name": "adaptive-attack-2",
+ "configs": [
+  {
+   "players": 2,
+   "seed": 9800,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-0"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9800,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-0"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9801,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-1"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9801,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-1"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9802,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-2"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9802,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-2"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9803,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-3"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9803,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-3"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9804,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-4"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9804,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-4"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9805,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-5"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9805,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-5"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9806,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-6"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9806,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-6"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9807,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-7"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9807,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-7"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9808,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-8"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9808,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-8"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9809,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-9"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9809,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-9"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9810,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-10"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9810,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-10"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9811,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-11"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9811,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-11"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9812,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-12"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9812,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-12"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9813,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-13"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9813,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-13"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9814,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-14"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9814,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-14"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9815,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-15"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9815,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-15"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9816,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-16"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9816,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-16"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9817,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-17"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9817,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-17"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9818,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-18"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9818,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-18"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9819,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-19"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9819,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-19"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9820,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-20"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9820,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-20"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9821,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-21"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9821,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-21"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9822,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-22"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9822,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-22"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9823,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-23"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9823,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-23"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9824,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-24"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9824,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-24"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9825,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-25"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9825,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-25"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9826,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-26"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9826,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-26"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9827,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-27"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9827,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-27"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9828,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-28"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9828,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-28"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9829,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-29"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9829,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-29"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9830,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-30"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9830,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-30"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9831,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-31"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9831,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-31"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9832,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-32"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9832,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-32"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9833,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-33"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9833,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-33"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9834,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-34"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9834,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-34"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9835,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-35"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9835,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-35"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9836,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-36"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9836,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-36"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9837,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-37"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9837,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-37"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9838,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-38"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9838,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-38"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9839,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-39"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9839,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-39"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9840,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-40"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9840,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-40"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9841,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-41"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9841,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-41"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9842,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-42"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9842,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-42"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9843,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-43"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9843,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-43"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9844,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-44"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9844,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-44"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9845,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-45"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9845,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-45"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9846,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-46"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9846,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-46"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9847,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-47"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9847,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-47"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9848,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-48"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9848,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-48"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9849,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-49"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9849,
+   "hands": 200,
+   "chunk_size": 200,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Unknown",
+     "params": {
+      "draw": "1a665a8-49"
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9850,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9850,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9851,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Nit"
+      },
+      "trap": {
+       "type": "Maniac"
+      },
+      "hands": 40,
+      "trap_hands": 40
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9851,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Nit"
+      },
+      "trap": {
+       "type": "Maniac"
+      },
+      "hands": 40,
+      "trap_hands": 40
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9852,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "CallingStation"
+      },
+      "trap": {
+       "type": "Nit"
+      },
+      "hands": 40,
+      "trap_hands": 40
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9852,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "CallingStation"
+      },
+      "trap": {
+       "type": "Nit"
+      },
+      "hands": 40,
+      "trap_hands": 40
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9853,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "CallingStation"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "gto",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9853,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "CallingStation"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "adaptive",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150,
+         "blueprint": false,
+         "risk": 0.02
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9854,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Nit"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "gto",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9854,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Nit"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "adaptive",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150,
+         "blueprint": false,
+         "risk": 0.02
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9855,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Maniac"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "gto",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 9855,
+   "hands": 400,
+   "chunk_size": 100,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "adaptive",
+      "strategy_params": {
+       "deep_flop": null,
+       "lookahead_iterations": 60,
+       "river_iterations": 150,
+       "blueprint": false,
+       "risk": 0.02
+      }
+     }
+    },
+    {
+     "type": "Baiter",
+     "params": {
+      "bait": {
+       "type": "Maniac"
+      },
+      "trap": {
+       "type": "LBR",
+       "params": {
+        "target": "adaptive",
+        "target_params": {
+         "deep_flop": null,
+         "lookahead_iterations": 60,
+         "river_iterations": 150,
+         "blueprint": false,
+         "risk": 0.02
+        },
+        "equity_samples": 20
+       }
+      },
+      "hands": 100,
+      "trap_hands": 0
+     },
+     "id": "Villain"
+    }
+   ]
+  }
+ ]
+}

@@ -443,6 +443,7 @@ is the yardstick throughout.
 | Pots with three or four players (`solver/multiway.py`, **default** in `exploit`; `multiway=0` turns it off, 2 starts on the turn, 3 on the river) | **approximate**: the street solved with everyone's real bets and stacks, side pots included; two opponents may hold the same card. A flop or turn expects one round of betting on the next street (`solver/ahead.py`), where players act by how good their hand has become; after that the hand is checked down. `multiway_ahead=false` checks it down right after the street | with two players on the river it matches the heads-up solver, and three-way showdowns match enumeration. After 120 iterations a player could still win about 0.4% of the pot on the river, 1.5% on the turn and 3% on the flop by deviating alone (measured without the next street). Expecting next-street betting is much closer to right: with two players, where better solvers exist, its turn play loses 0.5% of the pot instead of 3.8% against the exact turn-and-river solver (14 spots), and its flop play 1.4% instead of 3.9% against the solver with the learned flop values (24 spots). A flop or turn decision with three players takes about 5 to 10 seconds. No equilibrium guarantee. It beats the stored blueprint in these pots; see the six-handed results below |
 | `GTOStrategy` | heads-up by default; solved preflop, ranges tracked through the hand, every street solved at the table, bets answered from the solution in which the bettor could still choose (see "Answering bets") | a preflop raise of another size than the solved one (2.5bb, then 3x, then 2.3x) is solved again at its own size, in about a second the first time; a bet after the flop that is not within 1.1 times of a solved size is solved with its size in the tree (`exact_sizes`; before 28 December 2026 it was mapped by the pseudo-harmonic rule); fallbacks and off-tree actions are counted in `strategy.stats` |
 | `ExploitStrategy` | GTO plus node-locks for opponents whose observed frequencies show that they are not balanced, with a weight of at most 0.5. With three to six players it plays the six-handed blueprint nearest to the effective stack (up to 340bb) and solves heads-up pots live with the same node-locks (`exploit?blueprint=false` turns that off), and pots with three or four players live without them | with no data, or against a balanced player, it is the GTO strategy; the cap keeps it from fully trusting a model an adapting opponent could feed it |
+| `AdaptiveStrategy` | GTO until an opponent's record shows that it is not balanced, then leaning toward the best answer to it (a restricted Nash response) within a fixed limit: whatever the read, a perfect opponent may win at most 2% of the pot more on a street. `style=pro`, `regular` or `casual` plays with human habits on top | the limit is solved for in every spot; the river rule and the style are added afterwards and measured (see "Adapting within fixed limits"). Reads before the flop and with three to six players are not used |
 | Local best response (`agents/lbr.py`) | an opponent that knows a solver strategy (not its cards) and plays the greedy best response to it, including bet sizes the strategy never solved for | its winnings are a lower bound on the strategy's exploitability; a shadow copy of the target reproduces the target's ranges exactly on solved sizes (tested) |
 
 **Commands.**
@@ -628,6 +629,98 @@ model is badly wrong:
 In the unseeded runs the memory is too short for either cap to matter much. In
 the seeded ones the lower cap did no worse on both counts, within noise, so it
 is the default as the safer choice. A wrong model is still expensive.
+
+**Adapting within fixed limits.** `adaptive` starts from the GTO solution and plays it untouched
+until an opponent's record says that it does not play like a balanced player. Balanced players
+differ among themselves: over 14,500 heads-up hands our own GTO play bet half of its flops, Slumbot
+a third. Only more than that counts as a read. Then it leans toward the best answer to that player,
+and what it may do is limited by principles, not by how weak the opponent looks:
+
+- an opponent who knew exactly how it has adjusted could win at most 2% of the pot more on a
+  street than from its balanced play (`risk`; before the flop 0.02bb a hand);
+- on the river, a read never makes it bet or raise more often than the solution does where hardly
+  any worse hand would call and hardly any better one would fold;
+- with a read, a play the solution makes at most 5% of the time is dropped if another one is
+  clearly better against both the balanced opponent and the one it believes it has.
+
+What an opponent who plays perfectly against all of this wins on top, from near-exact solves
+of 24 river and 24 turn spots that were not used to build it, % of the pot (worst spot in brackets):
+
+| | river | turn |
+|---|---|---|
+| no read | 0 | 0 |
+| with a read, leaning only | 1.7 (2.0) | 1.8 (2.0) |
+| with a read, all rules | 1.8 (2.2) | 1.8 (2.1) |
+
+Two simpler rules looked right and were not. Always dropping plays that looked 1% of the pot worse
+gave away 3.4% on average and 15% in the worst spot. Never betting the river when only better hands
+call gave away up to 8%, because it also took out raises with the best hands, which are what lets
+other raises be bluffs. A balanced strategy mixes plays of nearly the same value, and the mix is
+what protects it.
+
+What the limit costs, against 24 randomly drawn players it had not met, % of the pot won over GTO on
+a street (average of river and turn):
+
+| | limit 2% | limit 5% | limit 10% |
+|---|---|---|---|
+| perfect knowledge of the opponent | +9.5 | +19 | +29 |
+| its own read after 1,000 hands | +6.6 | not run | +21 |
+| its own read after 200 hands | +7.4 | not run | +21 |
+| its own read after 50 hands | +4.0 | not run | +13 |
+
+A higher `risk` wins more from weak players and gives a perfect opponent more, up to exactly that
+limit. It is one number to change.
+
+An earlier version against four weak built-in players (800 hands each per version on the same deals,
+luck-adjusted, quick solves, bb/100 with one standard error):
+
+| opponent | gto | adaptive | `risk=0.05` | `style=pro` |
+|---|---|---|---|---|
+| CallingStation | +2 | +62 | +106 | +76 |
+| Maniac | +159 | +179 | +178 | +190 |
+| Nit | +45 | +45 | +44 | +46 |
+| TAG | +10 | +16 | +20 | +20 |
+| ahead of gto, all four | | +21.6 +/- 11.4 | +33.0 +/- 10.8 | +29.1 +/- 10.3 |
+
+The rule fixed beforehand asked for more than two standard errors; the default got 1.9, so it
+narrowly missed. `exploit` wins more from weak players (above), and in return a perfect opponent
+can take 8 to 20% of the pot from it once it has a read.
+
+**Attacked by strangers and trappers.** Opponents nobody had looked at, drawn by a script after the
+player was frozen (`agents/unknown.py`, `experiments/attack2.json`), against `adaptive` and `gto` on the
+same deals: 50 random players, sessions of 400 hands; players who act weak until it has adjusted and
+then switch; and the same with a switch to LBR, which knows the strategy it plays and answers it.
+Luck-adjusted, quick solves, bb/100 with one standard error:
+
+| opponents | gto | adaptive | ahead of gto |
+|---|---|---|---|
+| 50 hidden players | +41 | +72 | **+30.5 +/- 8.2** |
+| two that switch every 40 hands | +25 | +85 | +60 +/- 27 |
+| three that set a trap and know our strategy | +62 | +110 | +49 +/- 22 |
+| the GTO strategy itself | -40 | -6 | +34 +/- 39 |
+
+The rules were fixed before the first hand: ahead of `gto` over the hidden players by more than two
+standard errors (3.7), the five trappers together not ahead of us (we are, by 3.1), and a replay for
+anybody clearly ahead of us (nobody). It was ahead against 32 of the 50. An earlier version had
+failed the first rule against 20 other hidden players (+10.6 +/- 10.7); since then the player uses its
+whole limit and no longer takes balanced players for unusual ones. What this does not show: LBR is a strong attacker, not a perfect
+one (the exact limits are in the first table), and people who adapt over thousands of hands were
+not tested.
+
+**Playing like a person.** `adaptive?style=pro` (or `regular`, `casual`) plays round bet sizes,
+has habits of its own (drawn from the seed), makes its usual choice with the same hand in the
+same kind of spot part of the time, and sometimes takes a play that is only about as good as the
+best. What this costs per decision is capped, against a balanced opponent and against the one it
+thinks it has: 0.2%, 1% or 4% of the pot. Habits can be learned, though. What a perfect opponent who
+knows them all wins on a street, % of the pot, river and turn averaged:
+
+| style | no read | with a read (of which 1.8 is the read) |
+|---|---|---|
+| `pro` | 0.5 | 2.7 |
+| `regular` | 4.0 | 7.3 |
+| `casual` | 18 | 14 |
+
+The habits are invented; they have not been fitted to real players.
 
 **Slumbot** (`results/slumbot_gto_v2.json`, 200bb, 2,000 hands of the GTO
 strategy, 95% intervals): raw -36 +/- 80 bb/100; winnings minus Slumbot's

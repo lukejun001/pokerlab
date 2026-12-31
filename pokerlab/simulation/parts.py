@@ -5,8 +5,9 @@ An experiment is a JSON file of simulation configs (the same fields as a YAML pr
     {"name": "reading", "configs": [{"hands": 2000, "chunk_size": 100, "lineup": [...]}, ...]}
 
 ``python -m pokerlab part 2/4 --experiment FILE`` plays the second quarter of all its
-chunks and prints one JSON line for each: no other files, no network, and the same numbers
-on any computer, because a chunk is seeded only by its config and its place in it. Every
+chunks and prints one JSON line for each: no other files, no network, and the same cards
+on any computer, because a chunk is seeded only by its config and its place in it. (Another
+kind of processor rounds differently, so a mixed decision can fall the other way there.) Every
 line carries the experiment's fingerprint, so results of different versions cannot be
 mixed up. ``--sum FILES`` adds up the saved lines of all parts.
 """
