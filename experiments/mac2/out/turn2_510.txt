@@ -1,0 +1,7 @@
+510 spr 10 gap 0.15 {'one size and a raise': '2.12 (1.4s)', 'that and all-in to 3 pots': '2.22 (1.5s)', 'that and all-in to 1.5 pots': '2.24 (1.2s)', 'one size, all-in to 3 pots': '2.41 (1.3s)', 'two sizes, raise, all-in to 3': '1.68 (2.5s)', 'first way, 200 iterations': '2.11 (2.2s)'} 98s
+one size and a raise         2.12, 1.4s
+that and all-in to 3 pots    2.22, 1.5s
+that and all-in to 1.5 pots  2.24, 1.2s
+one size, all-in to 3 pots   2.41, 1.3s
+two sizes, raise, all-in to 3 1.68, 2.5s
+first way, 200 iterations    2.11, 2.2s
