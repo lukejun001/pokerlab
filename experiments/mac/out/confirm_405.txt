@@ -1,0 +1,3 @@
+405 spr 10 gap 0.13 {'now: 100, one river size': '1.22 (1.3s)', '100, one size and a raise': '0.59 (1.5s)'} 61s
+now: 100, one river size     1.22, 1.3s
+100, one size and a raise    0.59, 1.5s

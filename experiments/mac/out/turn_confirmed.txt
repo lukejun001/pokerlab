@@ -1,0 +1,4 @@
+24 spots, percent of the pot a perfect opponent wins from our turn play
+  now: 100, one river size      1.66 +- 0.29      1.2s (1.0x)
+  100, one size and a raise     1.03 +- 0.26      1.5s (1.3x)   better than now by +0.64 +- 0.08
+verdict: 100, one size and a raise replaces today's way
