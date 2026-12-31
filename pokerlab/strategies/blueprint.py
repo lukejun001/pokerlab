@@ -384,7 +384,8 @@ class BlueprintStrategy(Strategy):
             for p, blind in zip((4, 5), hand.blinds):
                 spent[p] = max(spent.get(p, 0.0), blind)
             try:
-                self.read_plans[key] = answer(hand, line.reach(steps), found, self.search.risk * sum(spent.values()), played)
+                self.read_plans[key] = answer(hand, line.reach(steps), found, self.search.risk * sum(spent.values()), played,
+                                              usual=self._usual(obs, line))
             except ValueError as exc:
                 self.stats[f"read not solved: {exc}"] += 1
                 self.read_plans[key] = None
@@ -414,19 +415,25 @@ class BlueprintStrategy(Strategy):
     def preflop_policy(self, obs: Observation) -> np.ndarray | None:
         """``(3, classes)``: how often the player to act folds, calls (or checks) and raises; None if rules decide."""
         self._near_solved_depth(obs)
-        line = Line(self.blueprint, obs)
-        plan = self._plan(obs, line)
-        out = np.zeros((3, self.blueprint.buckets[0]))
+        play = self._usual(obs, Line(self.blueprint, obs))
+        return play and np.array([play["fold"], play["call"], play["raise"] + play["allin"]])
+
+    def _usual(self, obs: Observation, line: Line) -> dict[str, np.ndarray] | None:
+        """How often the player to act takes each action with each class of hands, reads aside; None if rules decide."""
+        plan, tree = self._plan(obs, line), self.blueprint.tree
         if plan and plan.actions:
-            rows = [({"fold": 0, "call": 1}.get(a, 2), p) for a, p in zip(plan.actions, plan.strategy)]
-        elif line.broken or line.odd and self.resolve or self.blueprint.tree.player[line.node] != line.place[obs.seat]:
+            rows = zip(plan.actions, plan.strategy)
+        elif line.broken or line.odd and self.resolve or tree.player[line.node] != line.place[obs.seat]:
             return None
         else:
-            kinds = [int(self.blueprint.tree.action[k]) for k in self.blueprint.edges(line.node)]
-            rows = [({FOLD: 0, CALL: 1}.get(a, 2), p) for a, p in zip(kinds, self.blueprint.strategy(line.node).T)]
-        for k, p in rows:
-            out[k] += np.where(p < self.min_probability, 0, p)
-        return out / out.sum(axis=0)
+            edges, stack = self.blueprint.edges(line.node), self.blueprint.spec["stack"]
+            names = [{FOLD: "fold", CALL: "call"}.get(int(tree.action[k]), "allin" if tree.to[k] >= stack else "raise") for k in edges]
+            rows = zip(names, self.blueprint.strategy(line.node).T)
+        out = {a: np.zeros(self.blueprint.buckets[0]) for a in ("fold", "call", "raise", "allin")}
+        for a, p in rows:
+            out[a] += np.where(p < self.min_probability, 0, p)
+        total = sum(out.values())
+        return {a: p / total for a, p in out.items()}
 
     def _planned_action(self, obs: Observation, plan: Plan) -> Action | None:
         if not plan.actions:

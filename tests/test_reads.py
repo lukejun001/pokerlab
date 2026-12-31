@@ -64,6 +64,20 @@ def test_who_knows_our_play_wins_at_most_the_limit_more(hand, who):
     assert small < big
 
 
+def test_a_read_moves_the_play_we_have_and_does_not_replace_it():
+    model = answer(STEAL, ANY, {}, 0.1).plan
+    tight = {"fold": np.where(np.arange(169) % 2, 1.0, 0.3), "call": np.where(np.arange(169) % 2, 0.0, 0.5), "raise": np.where(np.arange(169) % 2, 0.0, 0.2)}
+    folded = COMBOS @ tight["fold"] / COMBOS.sum()
+    assert folded > often(model, "fold") + 0.2  # far from what the model would do
+    slight = answer(STEAL, ANY, {BTN: Read(0.0, 0.05)}, 0.1, usual=tight)
+    assert abs(often(slight.plan, "fold") - folded) < 0.02
+    wild = answer(STEAL, ANY, {BTN: WILD}, 0.1, usual=tight)
+    assert wild.trust > 0 and wild.gain > 0 and wild.risk <= 0.1001
+    assert folded - 0.3 < often(wild.plan, "fold") < folded - 0.02
+    assert np.allclose(wild.plan.strategy.sum(axis=0), 1)
+    assert np.array_equal(answer(STEAL, ANY, {}, 0.1, usual=tight).plan.strategy, model.strategy)  # no read: the caller plays its own
+
+
 def record(hands=400, players=6, loose=0.0, wild=0.0):
     """A player's record in which everything happens as often as for balanced ones, moved by these distances."""
     p, move = PlayerProfile("seat1", hands=hands), lambda x, d: 1 / (1 + np.exp(-(np.log(x / (1 - x)) + d)))

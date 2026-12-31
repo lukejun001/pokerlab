@@ -6,9 +6,13 @@ much looser or tighter, so much wilder or tamer, at every decision, the ones it 
 what its range follows from). With the chance ``trust`` it plays like that, otherwise as well as it can, and so
 does everybody else (restricted Nash response, as ``solver.safe`` does it for two players).
 
+``usual`` is how we play this spot without a read, if that is not this model's own answer (a stored strategy knows more about
+the flop than the model does). Then only the change the reads make in the model is carried over to it, so that no read means
+no change.
+
 The limit: a player who knew our new play by heart, and answered it as well as possible, may win at most ``limit`` big
-blinds more a hand than it could from our balanced play, the others playing balanced. The plays that go beyond it are
-mixed with the balanced one until they keep to it. That is measured in this model of the hand, for one player at a time. With more
+blinds more a hand than it could from our usual play, the others playing balanced. The plays that go beyond it are
+mixed with the usual one until they keep to it. That is measured in this model of the hand, for one player at a time. With more
 than two players nothing can be promised.
 
 Only our decisions from now on change. What we did before counts as balanced play.
@@ -191,16 +195,27 @@ def moved(solver: ReadSolver, sigma: np.ndarray, p: int, read: Read) -> np.ndarr
 @dataclass
 class Answer:
     plan: Plan
-    risk: float = 0.0  # the most a player who knows our play wins more than from the balanced one, big blinds
-    gain: float = 0.0  # what the new play wins more than the balanced one if the reads are right, big blinds
+    risk: float = 0.0  # the most a player who knows our play wins more than from the usual one, big blinds
+    gain: float = 0.0  # what the new play wins more than the usual one if the reads are right, big blinds
     trust: float = 0.0
-    whole: tuple | None = None  # with ``keep``: (ranges, balanced strategy, this one, our node), to measure it with
+    whole: tuple | None = None  # with ``keep``: (ranges, usual strategy, this one, our node), to measure it with
+
+
+def _on(play: dict[str, np.ndarray], actions: list[str]) -> np.ndarray:
+    """These odds on the actions the model has here; what it does not have goes to the nearest one."""
+    out = np.zeros((len(actions), K))
+    nearest = {"fold": ("fold", "call"), "call": ("call", "fold", "raise", "allin"), "raise": ("raise", "allin", "call"), "allin": ("allin", "raise", "call")}
+    for name, odds in play.items():
+        out[actions.index(next(a for a in nearest[name] if a in actions))] += odds
+    return out / np.maximum(out.sum(axis=0), 1e-12)
 
 
 def answer(hand: Hand, ranges: np.ndarray, reads: dict[int, Read], limit: float, played: np.ndarray | None = None,
-           iterations: int | None = None, trust: tuple[float, ...] = TRUST, keep: bool = False) -> Answer:
+           iterations: int | None = None, trust: tuple[float, ...] = TRUST, keep: bool = False,
+           usual: dict[str, np.ndarray] | None = None) -> Answer:
     """Our play at the hand's current decision. ``ranges`` as for ``resolve``; ``reads`` by place (0..5), without us.
 
+    ``usual``: how often we take each action here without a read, by hand class (see above); None: as the model does.
     ``played``: the hands we have here after all we did so far. Without it, what we did since ``hand.root`` is solved again too.
     Risk and gain count whenever a hand comes to this decision, and so does ``limit``."""
     base = ReadSolver(hand, np.maximum(ranges, 1e-3))
@@ -232,14 +247,22 @@ def answer(hand: Hand, ranges: np.ndarray, reads: dict[int, Read], limit: float,
         rows = base.owner_rows(p)
         known[rows] = moved(base, balanced, p, read)[rows]
         hold[rows] = read.sure
-    ours = base.owner_rows(me)
+    ours, here = base.owner_rows(me), slice(base.row[now], base.row[now] + base.n_act[now])
+    plain = balanced.copy()  # ours without a read
+    if usual is not None:
+        plain[here] = _on(usual, base.nodes[now].actions)
     against = (1 - hold) * balanced + hold * known  # the others as we take them to be; ours balanced
     often = max(base.arrive(balanced, now), 1e-9)
     others = [p for p in range(N) if p != me and base.nodes[now].live[p]]
-    before = {p: base.value(balanced, p, best=True) for p in others}
+    before = {p: base.value(plain, p, best=True) for p in others}
     met = max(base.arrive(against, now), 1e-9)
-    plain = base.value(against, me)
-    found, solver = Answer(plan(balanced)), ReadSolver(hand, base.ranges)
+
+    def worth(sigma: np.ndarray) -> float:
+        mix = against.copy()
+        mix[ours] = sigma[ours]
+        return base.value(mix, me)
+
+    found, solver, now_worth = Answer(plan(plain)), ReadSolver(hand, base.ranges), worth(plain)
 
     def risk_of(sigma: np.ndarray) -> float:
         return max(base.value(sigma, p, best=True) - before[p] for p in others) / often
@@ -248,16 +271,17 @@ def answer(hand: Hand, ranges: np.ndarray, reads: dict[int, Read], limit: float,
         new = balanced.copy()
         new[ours] = solver.lean(base, np.where(past, 1.0, t * hold), known, max(60, base.iterations // 2))[ours]
         new[past[:, 0]] = balanced[past[:, 0]]
+        if usual is not None:
+            new[here] = np.maximum(plain[here] + new[here] - balanced[here], 0)
+            new[here] /= new[here].sum(axis=0)
         risk = risk_of(new)
         alone = risk <= limit
         if not alone:  # a best answer to a mix is worth at most the average of the best answers to its parts
-            new = base.blend(new, balanced, limit / risk, me)
+            new = base.blend(new, plain, limit / risk, me)
             risk = risk_of(new)
-        mix = against.copy()
-        mix[ours] = new[ours]
-        gain = (base.value(mix, me) - plain) / met
+        gain = (worth(new) - now_worth) / met
         if gain > found.gain:
-            found = Answer(plan(new), risk, gain, t, (base.ranges.copy(), balanced, new, now) if keep else None)
+            found = Answer(plan(new), risk, gain, t, (base.ranges.copy(), plain, new, now) if keep else None)
         if alone:
             break
     return found
