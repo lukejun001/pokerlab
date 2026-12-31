@@ -1,0 +1,9 @@
+A finer strategy for six players. Fixed 31 December 2026 before the training began.
+Today's stored strategy (100bb) puts the hands of every street after the flop into 80 groups and was trained on 402 million deals. More deals alone gained little before
+(402 against 160 million: 1.0 +- 0.4 bb/100 inside the simplified game). Now the same game with 200 groups, and as a control 80 groups, both trained for the same time.
+ - Matches at real six-handed tables, 100bb, no rake, three seats against three, 20,000 deals each from every seat, luck-adjusted with the players' own choices; error from blocks of
+   500 deals: 200 groups against today's, 80 new groups against today's, 200 against 80 new.
+ - Against the five built-in opponents: 4,000 deals from every seat for each of the three, the same deals.
+ 1. The candidate is the new one that wins more against today's. It passes if it is ahead by more than two standard errors.
+ 2. And if it is not behind today's against the built-in opponents by more than two standard errors of the paired difference.
+ 3. Then the whole bot (exploit) is tested on it elsewhere before anything is replaced. No extra training and no extra deals before the verdict.
