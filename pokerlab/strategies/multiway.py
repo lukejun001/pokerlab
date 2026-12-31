@@ -24,7 +24,7 @@ import numpy as np
 from pokerlab.agents.heuristics import check_or_call, check_or_fold, raise_to
 from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import Observation, Street
-from pokerlab.solver.ahead import AheadSolver
+from pokerlab.solver.ahead import NEXT, NEXT_RAISED, AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
@@ -39,6 +39,11 @@ def sizing(street: int, players: int) -> MultiSizing:
     if players > 3:
         return MultiSizing(bets=(0.7,), max_raises=1, all_in=1.0)
     return MultiSizing(bets=(0.5, 1.0) if street == Street.RIVER else (0.65,))
+
+
+def expected(street: int, players: int) -> MultiSizing:
+    """The betting a solve expects on the next street. Measured on the turn only; with four players a raise takes too long."""
+    return NEXT_RAISED if street == Street.TURN and players == 3 else NEXT
 
 
 class MultiwayPlay:
@@ -145,11 +150,12 @@ class MultiwayPlay:
         path = self._path(obs, street, seats, paid)
         first = path[0][0] if path else seats.index(obs.seat)
         ahead = self.ahead and street < Street.RIVER
+        options = {"next_sizing": expected(street, len(seats))} if ahead else {}
         solver = (AheadSolver if ahead else MultiwaySolver)(
             obs.board[: 2 + street], [ranges[s] for s in seats], [paid[s] for s in seats], [whole[s] for s in seats],
             sum(paid.values()) - sum(paid[s] for s in seats), first, sizing(street, len(seats)), obs.big_blind, path,
             min_weight=5e-3, runs=6 if ahead and len(seats) == 3 else 3, seed=len(obs.history),
-            rake=table_rake(obs, self.table.count_rake))
+            rake=table_rake(obs, self.table.count_rake), **options)
         solver.iterate(self.iterations)
         self.table.stats["multiway solves"] += 1
         return solver, seats
