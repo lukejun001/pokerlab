@@ -13,6 +13,7 @@ from pokerlab.solver.street import Sizing
 
 TURN = (0, 17, 30, 43)
 SMALL = MultiSizing(bets=(0.7,), raises=(1.0,), max_raises=1)
+ONE_BET = Sizing(bets=(0.75,), raises=(), max_raises=1, all_in=False)  # the next street as AheadSolver expects it
 
 
 def some_range(seed, hands):
@@ -106,7 +107,7 @@ def test_values_match_playing_out_every_hand():
 def test_two_players_come_close_to_the_exact_turn_and_river_solver():
     ranges = [some_range(k, 500) for k in (1, 2)]
     exact = solve_spot(TURN, ranges, 60, (0.0, 0.0), (160.0, 160.0), 0, Sizing(bets=(0.65,), raises=(1.0,), max_raises=2, all_in_threshold=0.7),
-                       1.0, iterations=80, lookahead=True)
+                       1.0, iterations=80, lookahead=True, river_sizing=ONE_BET)
     spot = (TURN, ranges, (30, 30), (190, 190), 0, 0, MultiSizing(bets=(0.65,), all_in=9), 1.0)
     away = {}
     for kind in (MultiwaySolver, AheadSolver):

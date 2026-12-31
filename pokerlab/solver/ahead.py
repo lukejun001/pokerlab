@@ -4,8 +4,8 @@
 That gives draws all of their equity, lets nobody bet a made hand again and
 makes calling look too cheap. Here every end of the street that leaves two
 players with chips goes on with one round of betting on the next street: a
-bet of one size, then only folds and calls (as in ``solver.lookahead``, the exact
-version for two players on the turn).
+bet of one size, then only folds and calls. (``solver.lookahead``, the exact version for
+two players on the turn, also expects a raise, which helped it a lot. Not tried here.)
 
 There are too many next cards to keep a strategy for every hand on each of
 them. On the next street a player acts by how good the hand has become on the

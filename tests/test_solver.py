@@ -505,7 +505,9 @@ def test_hands_that_should_not_be_there_find_nothing_on_the_river():
     board = tuple(parse_cards("Kd8h4c2s"))
     ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.35, 1.0, 0.0) * card_mask(board) for s in (1, 2))
     stacks = (6000.0, 6000.0)
-    turn = solve_spot(board, ranges, 1000.0, (0.0, 0.0), stacks, 0, Sizing(), 100.0, iterations=80, lookahead=True, river_cards=3)
+    # A turn solve that expects no raise on the river leaves plenty to find there: this is about the gate.
+    turn = solve_spot(board, ranges, 1000.0, (0.0, 0.0), stacks, 0, Sizing(), 100.0, iterations=80, lookahead=True, river_cards=3,
+                      river_sizing=Sizing(bets=(0.75,), raises=(), max_raises=1, all_in=False))
     checked = turn.tree.child(0, "check")
     leaf, card = turn.tree.child(checked, "check"), int(turn.solver.cards[0])
     after = tuple(r * turn.full_strategy(n)[0] for r, n in zip(ranges, (0, checked)))

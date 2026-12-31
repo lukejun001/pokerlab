@@ -151,7 +151,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
                river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
                keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0,
-               gate=None, rake: Rake = NO_RAKE) -> SpotSolution:
+               gate=None, rake: Rake = NO_RAKE, river_sizing: Sizing | None = None) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``drop`` leaves out each range's least likely hands, as many as hold this share of its weight together. (Never cut
@@ -161,7 +161,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     lighter than ``min_weight`` (relative to the heaviest) are dropped.
     ``lookahead`` (turn only): play the river out under every turn leaf
     (``solver.lookahead``) instead of valuing leaves by equity; ``river_cards``
-    samples that many river cards instead of all of them. ``leaf_model`` (flop
+    samples that many river cards instead of all of them, ``river_sizing`` is the menu there. ``leaf_model`` (flop
     only): a ``solver.leafmodel.LeafModel`` valuing the flop leaves. ``deep`` (flop only)
     plays the hand out instead (``solver.deepflop``) on ``(turn cards, rivers for each)``.
 
@@ -195,11 +195,11 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     payoffs = ComboPayoffs(combos[0], combos[1], board, samples)
     reach = (np.asarray(ranges[0], float)[combos[0]], np.asarray(ranges[1], float)[combos[1]])
     if lookahead and len(board) == 4:
-        from pokerlab.solver.lookahead import LookaheadSolver
+        from pokerlab.solver.lookahead import RIVER_SIZING, LookaheadSolver
 
         stacks = (bets[0] + behind[0], bets[1] + behind[1])
         solver = LookaheadSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks,
-                                 river_cards=river_cards)
+                                 river_cards=river_cards, river_sizing=river_sizing or RIVER_SIZING)
     elif deep and len(board) == 3:
         from pokerlab.solver.deepflop import DeepFlopSolver
 
