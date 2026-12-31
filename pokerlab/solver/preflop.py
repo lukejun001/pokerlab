@@ -28,7 +28,7 @@ import numpy as np
 from pokerlab.agents.preflop import all_classes
 from pokerlab.engine.cards import evaluate
 from pokerlab.solver.ranges import COMBOS, combo_classes, conflict_free
-from pokerlab.solver.street import MatrixPayoffs, Sizing, StreetSolver, StreetTree, build_street
+from pokerlab.solver.street import NO_RAKE, MatrixPayoffs, Rake, Sizing, StreetSolver, StreetTree, build_street
 
 DATA_PATH = Path(__file__).parent / "data" / "class_equity.json"
 CLASSES: tuple[str, ...] = tuple(all_classes())
@@ -210,6 +210,7 @@ class PreflopSolution:
     big_blind: float
     stack: float
     sizing: Sizing = PREFLOP_SIZING
+    rake: Rake = NO_RAKE  # its cap in big blinds
 
     @property
     def tree(self) -> StreetTree:
@@ -235,17 +236,19 @@ class PreflopSolution:
 def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterations: int = 2000,
                   big_blind: float = 100, oop_realization: float = DEFAULT_REALIZATION,
                   lines: dict[str, object] | None = None,
-                  locks: dict[int, tuple[float, np.ndarray]] | None = None) -> PreflopSolution:
+                  locks: dict[int, tuple[float, np.ndarray]] | None = None, rake: Rake = NO_RAKE) -> PreflopSolution:
     """Solve heads-up preflop at ``stack_bb`` big blinds (chips = big blinds x ``big_blind``).
 
     ``oop_realization`` (see ``payoffs``) only affects pots that see a flop
     without an all-in; push/fold results do not depend on it. ``lines`` sets
     the factor per preflop line (``leaf_signature``), e.g. from
     ``measured_realization``; lines not listed use ``oop_realization``.
-    ``locks`` partly fixes strategies at nodes (``StreetSolver.locks``)."""
+    ``locks`` partly fixes strategies at nodes (``StreetSolver.locks``).
+    ``rake`` has its cap in big blinds and comes off every pot that sees a flop, all-in or not."""
     stack = stack_bb * big_blind
     sb = big_blind / 2
-    tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind)
+    tree = build_street(0.0, (sb, big_blind), (stack - sb, stack - big_blind), 0, sizing, big_blind,
+                        rake=rake.scaled(big_blind))
     ones = np.ones(len(CLASSES))
     if lines:
         lines = {_shape(line): model for line, model in lines.items()}
@@ -262,7 +265,7 @@ def solve_preflop(stack_bb: float = 100, sizing: Sizing = PREFLOP_SIZING, iterat
     solver = StreetSolver(tree, (ones, ones), pay)
     solver.locks.update(locks or {})
     solver.iterate(iterations)
-    return PreflopSolution(solver, big_blind, stack, sizing)
+    return PreflopSolution(solver, big_blind, stack, sizing, rake)
 
 
 def _shape(line: str) -> str:
@@ -307,7 +310,7 @@ def resolve_size(solution: PreflopSolution, path: list[tuple[int, int]], sizing:
 
         lines = measured_realization(depth, depth * level(PREFLOP_SIZING) / level(sizing))
     return solve_preflop(solution.stack / big_blind, sizing, iterations, big_blind, oop_realization, lines,
-                         {**(locks or {}), **kept})
+                         {**(locks or {}), **kept}, solution.rake)
 
 
 def main() -> None:

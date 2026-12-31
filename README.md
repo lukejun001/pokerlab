@@ -304,10 +304,12 @@ What I found in PokerKit 0.7.7:
   player's net result. Net bb/100 is measured from chips; gross bb/100 adds
   back the rake attributed to the player (each pot's rake shared pro rata
   among that pot's winners).
-- `gto`, `exploit` and `adaptive` count the table's rake in every solve after the flop
-  (`count_rake=false` turns that off). It is right but worth very little: in 12 heads-up spots at
+- `gto`, `exploit` and `adaptive` count the table's rake in every solve, heads-up also before the flop, and in
+  hands solved again for an unusual raise (`count_rake=false` turns that off). After the flop it is right but worth very little: in 12 heads-up spots at
   100bb with 5% rake up to 3bb, a player whose solves know no rake lost 0.01 to 0.1% of the pot
-  against one who counts it (`results/rake`). The preflop solutions know no rake.
+  against one who counts it (`results/rake`). The stored six-handed strategies were trained without rake;
+  `python -m pokerlab.solver.blueprint --rake 0.05 --rake-cap 3` trains one with it, and a stored
+  `blueprint_DEPTH_rake.npz` is used at tables that take half a big blind or more from a pot of 20.
 - PokerKit only *warns* if a card is dealt twice. The engine never does that
   (it deals from its own shuffled deck), and the tests turn every `UserWarning`
   into an error.

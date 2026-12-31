@@ -1,5 +1,6 @@
 import random
 
+import numpy as np
 import pytest
 from conftest import Scripted, folder, jammer, passive, random_policy, rigged
 
@@ -120,8 +121,6 @@ BOARD = (2, 21, 24, 39, 46)
 
 
 def some_ranges(board, hands=120):
-    import numpy as np
-
     from pokerlab.solver.ranges import card_mask
 
     rng = np.random.default_rng(5)
@@ -180,6 +179,31 @@ def test_a_raked_pot_is_called_less():
     assert calls[1] < calls[0] - 0.01
 
 
+def test_before_the_flop_only_pots_that_see_one_are_raked():
+    """Ten big blinds, all-in or fold: a tenth of a called pot is two of them, but the cap leaves it at one."""
+    from pokerlab.solver.preflop import CLASSES, PUSH_FOLD_SIZING, class_combos, solve_preflop
+    from pokerlab.solver.resolve import Hand, LineSolver, resolve
+    from pokerlab.solver.street import FOLD, LEAF, NO_RAKE, Rake
+
+    rake = Rake(0.1, 1.0)
+    combos = np.array([len(class_combos()[c]) for c in CLASSES])
+    share = lambda row: float(combos @ row / 1326)
+    solved = [solve_preflop(10, PUSH_FOLD_SIZING, iterations=1500, rake=r) for r in (NO_RAKE, rake)]
+    tree = solved[1].tree
+    assert {tree.won(n) for n in tree.nodes if n.kind == LEAF} == {1900.0}  # chips, 100 a big blind
+    assert all(tree.won(n) == sum(n.bets) for n in tree.nodes if n.kind == FOLD)
+    calls = [share(s.solver.average_strategy(s.tree.child(0, "allin"))[1]) for s in solved]
+    assert calls[1] < calls[0] - 0.02
+
+    # The same game in the solver for raises of unusual sizes.
+    jam = lambda r: Hand((0, 0, 0, 0, 10.0, 10.0), ((4, "raise", 10.0),), 0, rake=r)
+    any_two = np.ones((6, 169))
+    line = LineSolver(jam(rake), any_two)
+    assert sorted(line.won[line.player < 0].tolist()) == pytest.approx([1.5, 11.0, 19.0])
+    again = [share(resolve(jam(r), any_two, iterations=400).strategy[1]) for r in (NO_RAKE, rake)]
+    assert again == pytest.approx(calls, abs=0.03)
+
+
 @pytest.mark.parametrize("players", [2, 3])
 def test_the_bot_counts_the_rake_of_its_table(players, monkeypatch):
     from pokerlab.agents import create_agent
@@ -216,3 +240,5 @@ def test_the_bot_counts_the_rake_of_its_table(players, monkeypatch):
                       deck_rng=random.Random(f"raked-{hand}"), hand_id=hand, strict=True)
         assert hero.strategy.stats["fallback_hands"] == 0 and seen
         assert set(seen) == {Rake(0.05, {2: 100, 3: 300}[players]) if count else Rake()}
+        if players == 2:  # before the flop the cap is counted in big blinds
+            assert hero.strategy.preflop.rake == (Rake(0.05, 100 / config.big_blind) if count else Rake())

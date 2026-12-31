@@ -13,7 +13,7 @@ another caller. Values at the end of
 the betting are as in ``solver.ring``: all-in equity, or for heads-up flops
 equity times the realization factors measured heads-up, chosen by the ratio of
 stack to pot. Side pots are ignored when three or more players are all-in for
-different amounts.
+different amounts. A table's rake (``Hand.rake``) comes off every pot that sees a flop.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import numpy as np
 
 from pokerlab.solver.preflop import class_equity, measured_realization, pair_counts
 from pokerlab.solver.ring import K, N, POSTFLOP_ORDER, RingNode, RingSolver
+from pokerlab.solver.street import NO_RAKE, Rake
 
 FOLD, CALL, RAISE = "fold", "call", "raise"  # "call" includes checking
 
@@ -37,6 +38,7 @@ class Hand:
     history: tuple[tuple[int, str, float], ...]  # (place, fold/call/raise, total bet after it)
     root: int  # index in ``history`` of the raise the solve starts from
     blinds: tuple[float, float] = (0.5, 1.0)
+    rake: Rake = NO_RAKE  # its cap in big blinds too
 
 
 @dataclass
@@ -211,6 +213,8 @@ class LineSolver(RingSolver):
                 shares.setdefault(key, len(shares))
             group.append(shares.get(key, -1))
         self._setup(nodes, group, self.ranges)
+        flop = self.live.sum(axis=1) > 1  # no flop, no drop; ``build_line`` has given uncalled chips back
+        self.won = np.where(flop, hand.rake.left(self.won.astype(float)), self.won).astype(np.float32)
         e, counts = class_equity(), pair_counts()
         self.share = np.empty((max(len(shares), 1), 2, K, K), np.float32)
         for key, g in shares.items():

@@ -170,9 +170,9 @@ def _others(q, i, faced, out):
 
 
 @njit(cache=True, fastmath=True)
-def _evaluate(p, player, start, n_act, children, row, live, bets, group, share, equity, prior, sigma, reach, faced,
+def _evaluate(p, player, start, n_act, children, row, live, bets, won, group, share, equity, prior, sigma, reach, faced,
               values):
-    """``values[i]``: player ``p``'s counterfactual value of every node, per class."""
+    """``values[i]``: player ``p``'s counterfactual value of every node, per class. ``won``: what each pot pays."""
     k = len(prior)
     mine, others, tmp = np.empty(k, np.float32), np.empty(k, np.float32), np.empty(k, np.float32)
     theirs, away = np.empty(k, np.float32), np.empty(k, np.float32)
@@ -193,9 +193,8 @@ def _evaluate(p, player, start, n_act, children, row, live, bets, group, share, 
             values[i, h] = -bets[i, p] * others[h]
         if not live[i, p]:
             continue
-        pot, alive = np.float32(0), 0
+        alive = 0
         for q in range(6):
-            pot += bets[i, q]
             alive += live[i, q]
         _share(p, i, live, group, share, equity, prior, reach, faced, mine, tmp)
         scale = np.float32(1)
@@ -215,7 +214,7 @@ def _evaluate(p, player, start, n_act, children, row, live, bets, group, share, 
                     total += num / den if den > 1e-12 else plain / prior.sum()
             scale = np.float32(1.0 / max(total, 0.1))
         for h in range(k):
-            values[i, h] += pot * scale * mine[h] * others[h]
+            values[i, h] += won[i] * scale * mine[h] * others[h]
 
 
 @njit(cache=True, fastmath=True)
@@ -265,6 +264,7 @@ class RingSolver:
         self.row = self.start  # action rows are numbered like child links
         self.live = np.array([n.live for n in nodes], dtype=np.int64)
         self.bets = np.array([n.bets for n in nodes], dtype=np.float32)
+        self.won = self.bets.sum(axis=1)  # what a pot pays: all of it, unless the table takes a rake (``solver.resolve``)
         self.counts = pair_counts().astype(np.float32)
         self.prior = self.counts.sum(axis=1)
         self.equity = (class_equity() * pair_counts()).astype(np.float32)
@@ -295,7 +295,7 @@ class RingSolver:
         _push(p, *self._links, self.counts, self.prior, self._first, self._sigma, self._reach, self._faced)
 
     def _evaluate(self, p: int) -> np.ndarray:
-        _evaluate(p, *self._links, self.live, self.bets, self.group, self.share, self.equity, self.prior,
+        _evaluate(p, *self._links, self.live, self.bets, self.won, self.group, self.share, self.equity, self.prior,
                   self._sigma, self._reach, self._faced, self._values)
         return self._values
 

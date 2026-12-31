@@ -340,7 +340,8 @@ class BlueprintStrategy(Strategy):
         for s, p in line.place.items():
             stacks[p] = round((obs.stacks[s] + spent[s]) / bb, 3)
         root, steps = line.odd
-        hand = Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0))
+        hand = Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0),
+                    table_rake(obs, self.count_rake).scaled(1 / bb))
         plans = self.blueprint.plans
         if hand not in plans:
             if len(plans) > 5000:

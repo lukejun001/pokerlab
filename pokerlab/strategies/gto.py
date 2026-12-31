@@ -22,7 +22,7 @@ like the solution. ``gate`` lets the hands back in that should have played it di
 (``solver.gate``), so that nobody gains by playing the turn wrong on purpose.
 
 At a raked table those solves pay out what the house leaves of a pot (``count_rake``), so thin calls and
-small pots are worth less. The preflop solutions know no rake.
+small pots are worth less. So does the preflop solution, for the pots that see a flop.
 
 At a table with more players ``EquityStrategy`` plays unless two options are
 turned on; both are off because neither has beaten it. ``multiway_pots`` solves
@@ -67,14 +67,15 @@ _SIZE_CACHE: dict[tuple, PreflopSolution] = {}  # the same for raises of other s
 SIZES_KEPT = 16  # of about 5 MB each
 
 
-def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False) -> PreflopSolution:
+def preflop_solution(stack_bb: float, iterations: int, realization: float, measured: bool = False,
+                     rake: Rake = NO_RAKE) -> PreflopSolution:
     """Cached preflop solution; ``measured`` uses per-line realization factors from
-    ``solver.realization`` when they exist for this stack depth."""
+    ``solver.realization`` when they exist for this stack depth. ``rake``: its cap in big blinds."""
     lines = measured_realization(stack_bb) if measured else None
-    key = (round(stack_bb), iterations, realization, bool(lines))
+    key = (round(stack_bb), iterations, realization, bool(lines), rake)
     if key not in _PREFLOP_CACHE:
         _PREFLOP_CACHE[key] = solve_preflop(round(stack_bb), iterations=iterations, oop_realization=realization,
-                                            lines=lines)
+                                            lines=lines, rake=rake)
     return _PREFLOP_CACHE[key]
 
 
@@ -178,7 +179,7 @@ class GTOStrategy(Strategy):
         # River solves also meet the opponent's hands that should not be there after the turn (solver.gate), with this
         # weight next to the expected range. 0 trusts the turn completely.
         self.gate = gate
-        self.count_rake = count_rake  # solves after the flop pay out pots after the table's rake
+        self.count_rake = count_rake  # every solve pays out what the table's rake leaves
         self._gate: tuple[tuple, Gate | None] | None = None  # for the river being played: (from where on, gate)
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
@@ -278,6 +279,7 @@ class GTOStrategy(Strategy):
         self.order = (self.bb_seat, self.button)  # postflop: first to act, last to act
         self.start_stack = {s: obs.stacks[s] + obs.bets[s] for s in seats}
         effective = min(self.start_stack.values()) / self.big_blind
+        self.pf_rake = table_rake(obs, self.count_rake).scaled(1 / self.big_blind)
         self.preflop = self._preflop(effective)
         self.scale = self.big_blind / TREE_BB  # engine chips per preflop-tree chip
         self.pf_node = 0
@@ -380,7 +382,7 @@ class GTOStrategy(Strategy):
         return {s: total[s] + bets[s] for s in total}
 
     def _preflop(self, stack_bb: float) -> PreflopSolution:
-        return preflop_solution(stack_bb, self.preflop_iterations, self.realization, self.measured_preflop)
+        return preflop_solution(stack_bb, self.preflop_iterations, self.realization, self.measured_preflop, self.pf_rake)
 
     # --- decisions ---------------------------------------------------------------
 
@@ -548,7 +550,7 @@ class GTOStrategy(Strategy):
 
     def _resolve_size(self, sizing: Sizing) -> PreflopSolution:
         key = (round(self.preflop.stack / TREE_BB), self.preflop_iterations, self.realization, self.measured_preflop,
-               sizing, tuple(a for _, a in self.pf_path))
+               sizing, tuple(a for _, a in self.pf_path), self.preflop.rake)
         if key not in _SIZE_CACHE:
             while len(_SIZE_CACHE) >= SIZES_KEPT:
                 _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)))

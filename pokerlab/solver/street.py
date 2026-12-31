@@ -53,7 +53,7 @@ class Sizing:
 
 @dataclass(frozen=True)
 class Rake:
-    """What the house takes from every pot after the flop: a share, up to ``cap`` chips for the hand."""
+    """What the house takes from every pot that sees a flop: a share, up to ``cap`` chips for the hand."""
 
     share: float = 0.0
     cap: float | None = None
@@ -62,6 +62,10 @@ class Rake:
         """What a pot (or an array of pots) pays its winner. ``uncalled`` chips in it go back to their owner unraked."""
         taken = self.share * (pot - uncalled)
         return pot - (taken if self.cap is None else np.minimum(taken, self.cap))
+
+    def scaled(self, by: float) -> Rake:
+        """The same rake where the cap is counted in other units."""
+        return self if self.cap is None else Rake(self.share, self.cap * by)
 
 
 NO_RAKE = Rake()
@@ -84,9 +88,12 @@ class StreetTree:
     pot: float  # P0, the pot before this street
     big_blind: float
     rake: Rake = NO_RAKE
+    preflop: bool = False  # no flop, no drop: a pot won by a fold here pays no rake
 
     def won(self, node: Node) -> float:
         """What the pot pays at an end of the street."""
+        if self.preflop and node.kind == FOLD:
+            return float(self.pot + node.bets[0] + node.bets[1])
         return float(self.rake.left(self.pot + node.bets[0] + node.bets[1], abs(node.bets[0] - node.bets[1])))
 
     def __len__(self) -> int:
@@ -183,7 +190,7 @@ def build_street(pot: float, bets: tuple[float, float], behind: tuple[float, flo
 
     start = last_raise if last_raise is not None else 0.0
     expand((float(bets[0]), float(bets[1])), to_act, acted, raises, start)
-    return StreetTree(nodes, pot, big_blind, rake)
+    return StreetTree(nodes, pot, big_blind, rake, sizing.preflop)
 
 
 class MatrixPayoffs:
