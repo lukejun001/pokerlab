@@ -1,0 +1,8 @@
+314 spr 10 gap 0.18 {'now: 100, one river size': '3.75 (1.2s)', '300, one river size': '3.95 (3.5s)', '100, one size and all-in': '0.71 (2.1s)', '100, two sizes': '3.02 (1.6s)', '100, one size and a raise': '0.90 (1.8s)', "100, the bot's river menu": '0.70 (5.5s)', "300, the bot's river menu": '0.39 (16.1s)'} 192s
+now: 100, one river size     3.75, 1.2s
+300, one river size          3.95, 3.5s
+100, one size and all-in     0.71, 2.1s
+100, two sizes               3.02, 1.6s
+100, one size and a raise    0.90, 1.8s
+100, the bot's river menu    0.70, 5.5s
+300, the bot's river menu    0.39, 16.1s

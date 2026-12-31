@@ -1,0 +1,10 @@
+23 spots, percent of the pot a perfect opponent wins from our turn play
+  now: 100, one river size      1.29 +- 0.18      1.0s (1.0x)
+  300, one river size           1.24 +- 0.19      3.1s (3.0x)   better than now by +0.05 +- 0.04
+  100, one size and all-in      0.69 +- 0.23      1.7s (1.7x)   better than now by +0.60 +- 0.24
+  100, two sizes                1.50 +- 0.18      1.3s (1.3x)   better than now by -0.22 +- 0.09
+  100, one size and a raise     0.65 +- 0.09      1.4s (1.3x)   better than now by +0.63 +- 0.15
+  100, the bot's river menu     0.52 +- 0.10      3.7s (3.6x)   better than now by +0.77 +- 0.18
+  300, the bot's river menu     0.25 +- 0.04     10.6s (10.3x)   better than now by +1.04 +- 0.17
+  apart, spot 311: the long solve is still 0.51 off; now: 100, one river size 2.55, 300, one river size 2.56, 100, one size and all-in 2.09, 100, two sizes 2.82, 100, one size and a raise 1.45, 100, the bot's river menu 1.76, 300, the bot's river menu 0.98
+candidate: 100, one size and a raise
