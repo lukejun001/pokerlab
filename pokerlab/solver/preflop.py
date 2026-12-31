@@ -191,8 +191,9 @@ def measured_realization(stack_bb: float, alike: float | None = None) -> dict[st
     depths = sorted(int(k) for k, v in data.items() if v.get("classes"))
     if not depths or not 0.9 * depths[0] <= stack_bb <= 1.1 * depths[-1]:
         return None
-    if alike is not None:
-        return measured_realization(min(depths[-1], max(depths[0], alike)))
+    if alike is not None:  # raises are the question here, and at the shallowest depth hardly any see a flop
+        raised = [d for d in depths if any(line.startswith("raise") for line in data[str(d)]["classes"])]
+        return measured_realization(min(raised[-1], max(raised[0], alike)))
     low = max((d for d in depths if d <= stack_bb), default=depths[0])
     high = min((d for d in depths if d >= stack_bb), default=depths[-1])
     a, b = data[str(low)]["classes"], data[str(high)]["classes"]

@@ -359,6 +359,8 @@ def test_realization_interpolates_between_measured_depths():
     a, m, b = (np.array(x[line]["bb"]) for x in (low, mid, high))
     assert np.all(m >= np.minimum(a, b) - 1e-9) and np.all(m <= np.maximum(a, b) + 1e-9)
     assert measured_realization(1000) is None
+    assert measured_realization(8) is None and set(measured_realization(12)) >= {"call,check", line}
+    assert measured_realization(10, alike=6) == measured_realization(15)  # at 10bb no raise was measured
 
 
 def test_tiny_sums_count_as_nothing():
