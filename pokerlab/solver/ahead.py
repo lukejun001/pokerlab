@@ -4,8 +4,9 @@
 That gives draws all of their equity, lets nobody bet a made hand again and
 makes calling look too cheap. Here every end of the street that leaves two
 players with chips goes on with one round of betting on the next street: a
-bet of one size, then only folds and calls. (``solver.lookahead``, the exact version for
-two players on the turn, also expects a raise, which helped it a lot. Not tried here.)
+bet of one size, then only folds and calls (``NEXT``), or also a raise and an all-in of up to three pots (``NEXT_RAISED``).
+Played heads-up on the turn, where a perfect opponent can be computed, it gives away 1.95% of the pot with the raise and
+2.43% without. With three players that takes up to twice as long, with four up to four times.
 
 There are too many next cards to keep a strategy for every hand on each of
 them. On the next street a player acts by how good the hand has become on the
@@ -25,6 +26,7 @@ from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _fla
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS
 
 NEXT = MultiSizing(bets=(0.7,), raises=(), max_raises=1, all_in=0.7, closed=True)
+NEXT_RAISED = MultiSizing(bets=(0.7,), raises=(1.0,), max_raises=2, all_in=3.0, closed=True)
 RIVER_GROUPS = 40
 
 

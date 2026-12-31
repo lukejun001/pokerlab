@@ -5,7 +5,7 @@ import itertools
 import numpy as np
 import pytest
 
-from pokerlab.solver.ahead import AheadSolver
+from pokerlab.solver.ahead import NEXT, NEXT_RAISED, AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.postflop import solve_spot
 from pokerlab.solver.ranges import COMBO_INDEX, _strengths
@@ -128,3 +128,19 @@ def test_two_players_come_close_to_the_exact_turn_and_river_solver():
 def test_a_river_has_no_next_street():
     with pytest.raises(ValueError):
         AheadSolver((*TURN, 48), [some_range(k, 50) for k in range(3)], (30, 30, 30), (230, 230, 230), 0, 0, SMALL, 1.0)
+
+
+def test_three_players_on_the_turn_expect_a_raise_on_the_river():
+    from pokerlab.strategies.multiway import expected
+
+    assert [expected(street, players) for street, players in ((2, 3), (2, 4), (1, 3))] == [NEXT_RAISED, NEXT, NEXT]
+    ranges = [some_range(k, 60) for k in range(3)]
+    most = {}
+    for menu in (NEXT, NEXT_RAISED):
+        solver = AheadSolver(TURN, ranges, (30, 30, 30), (400, 400, 400), 0, 0, SMALL, 1.0, runs=2, next_sizing=menu)
+        solver.iterate(4)
+        # How many different bets one round of the next street can see: with a raise a bet can be raised once more.
+        most[menu] = max(len({max(n.paid) for n in solver.next_nodes[a:b]}) for a, b in
+                         zip(solver.next_roots, [*solver.next_roots[1:], len(solver.next_nodes)]))
+        assert np.isfinite(solver.strategy(0)).all()
+    assert most == {NEXT: 2, NEXT_RAISED: 3}  # nothing, the bet, and here the raise is all-in
