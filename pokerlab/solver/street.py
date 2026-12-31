@@ -44,6 +44,7 @@ class Sizing:
     max_raises: int = 3  # bets + raises on the street before only all-in remains
     all_in: bool = True
     all_in_threshold: float = 0.8  # sizes above this share of the stack become all-in
+    all_in_most: float | None = None  # offer it only up to this many pots (after calling); a size that becomes one always counts
     preflop: bool = False
     preflop_raises: tuple[tuple[float, ...], ...] = ((2.5,), (3.0,), (2.2,))  # open, 3-bet, 4-bet...
     limp_raises: tuple[float, ...] = (3.5,)  # big blind's raise over a limp, in big blinds
@@ -151,7 +152,8 @@ def build_street(pot: float, bets: tuple[float, float], behind: tuple[float, flo
                     sized.append(t)
             for t in sorted(sized):
                 options.append((f"raise:{t:g}" if b[o] > 0 or sizing.preflop else f"bet:{t:g}", t))
-            if sizing.all_in or (targets and not sized):  # all sizes collapsed into all-in
+            small = sizing.all_in_most is None or stacks[p] - b[o] <= sizing.all_in_most * (pot_now + to_call)
+            if (sizing.all_in and small) or (targets and not sized):  # all sizes collapsed into all-in
                 options.append(("allin", stacks[p]))
         for label, amount in options:
             node.actions.append(label)

@@ -546,3 +546,19 @@ def test_a_gate_nobody_or_everybody_takes():
     value = lambda spot: spot.solver.expected_values()[0]
     assert nobody.solver.come[nobody.solver.extra > 0].max() < 0.01 and everybody.solver.come.min() > 0.99
     assert value(nobody) == pytest.approx(value(plain), abs=5) and value(everybody) == pytest.approx(value(plain), abs=5)
+
+
+def test_all_in_only_up_to_so_many_pots():
+    menu = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in_most=3.0)
+
+    def offered(behind):
+        tree = build_street(1000.0, (0.0, 0.0), (behind, behind), 0, menu, 100.0)
+        bet = next(i for i, a in enumerate(tree.nodes[0].actions) if a.startswith("bet"))
+        answer = tree.nodes[tree.nodes[0].children[bet]]
+        return "allin" in tree.nodes[0].actions, "allin" in answer.actions
+
+    assert offered(3000.0) == (True, True)  # three pots; the raise all-in is 2250 into 2500
+    assert offered(3100.0) == (False, True)
+    assert offered(8300.0) == (False, False)  # 7550 more into 2500 is over three pots
+    shallow = build_street(1000.0, (0.0, 0.0), (800.0, 800.0), 0, Sizing(bets=(0.75,), all_in=False, all_in_most=0.1), 100.0)
+    assert "allin" in shallow.nodes[0].actions  # the only size became an all-in
