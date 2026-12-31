@@ -1,0 +1,2 @@
+25bb, 96 flops for each line: the new calibration wins +3.63 +- 0.50 bb/100 (+7.2 SE); the first decision differs on 33% of hands
+verdict: the new one replaces today's

@@ -1,0 +1,12 @@
+flop 72, 16s
+flop 73, 35s
+flop 74, 55s
+flop 75, 73s
+flop 76, 89s
+flop 77, 108s
+flop 78, 126s
+flop 79, 146s
+flop 80, 164s
+flop 81, 183s
+flop 82, 202s
+flop 83, 220s
