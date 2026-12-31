@@ -194,10 +194,11 @@ class Answer:
     risk: float = 0.0  # the most a player who knows our play wins more than from the balanced one, big blinds
     gain: float = 0.0  # what the new play wins more than the balanced one if the reads are right, big blinds
     trust: float = 0.0
+    whole: tuple | None = None  # with ``keep``: (ranges, balanced strategy, this one, our node), to measure it with
 
 
 def answer(hand: Hand, ranges: np.ndarray, reads: dict[int, Read], limit: float, played: np.ndarray | None = None,
-           iterations: int | None = None, trust: tuple[float, ...] = TRUST) -> Answer:
+           iterations: int | None = None, trust: tuple[float, ...] = TRUST, keep: bool = False) -> Answer:
     """Our play at the hand's current decision. ``ranges`` as for ``resolve``; ``reads`` by place (0..5), without us.
 
     ``played``: the hands we have here after all we did so far. Without it, what we did since ``hand.root`` is solved again too.
@@ -256,7 +257,7 @@ def answer(hand: Hand, ranges: np.ndarray, reads: dict[int, Read], limit: float,
         mix[ours] = new[ours]
         gain = (base.value(mix, me) - plain) / met
         if gain > found.gain:
-            found = Answer(plan(new), risk, gain, t)
+            found = Answer(plan(new), risk, gain, t, (base.ranges.copy(), balanced, new, now) if keep else None)
         if alone:
             break
     return found

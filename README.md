@@ -907,6 +907,7 @@ what it wins is a lower bound on how exploitable the strategy is:
 | `blueprint` (now) | `sizes` | **-32.1 +/- 21.3** | 12,000 |
 | `blueprint?search=true` (solves live) | `lbr` | +2.0 +/- 15.9 | 12,000 |
 | `exploit` (the complete bot) | `lbr` | +2.6 +/- 14.0 | 12,000 |
+| `exploit` of 31 December 2026 (new turn solves, also with three players) | `lbr` | +2.5 +/- 19.9 | 6,000 |
 | `exploit` with 2 solver iterations (sanity check) | `lbr` | **+155.4 +/- 17.5** | 12,000 |
 
 The `sizes` rows found a real hole: the bot answered a 100bb all-in like a normal
