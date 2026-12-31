@@ -1,0 +1,7 @@
+Pots with several players on the flop: what should the solver expect on the turn? Fixed 31 December 2026 before the first spot was solved. multiflop.py.
+ - As for the turn (multiplay_rule.txt): no exact yardstick exists for three players, so the same solver, with the bot's settings for three (60 iterations, 6 runouts each), plays the flop
+   with two, where a perfect opponent can be computed. Percent of the pot it wins from our flop play, both seats; the yardstick is that of the heads-up flop measurement (all 49 turns).
+ - Choosing: spots 1400-1423. The candidate is the way with the lowest cost among those that take at most twice as long as today's.
+ - Confirming: spots 1500-1523, today's way and the candidate only. It replaces today's way on the flop if it is better there by more than two standard errors of the paired difference and
+   if a flop solve for three players then takes at most twice as long (measured elsewhere). Otherwise nothing changes. No extra rounds.
+ - Spots whose long solve still has a gap above 1.0 percent of the pot are reported apart.

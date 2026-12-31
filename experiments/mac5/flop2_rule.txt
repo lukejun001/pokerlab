@@ -1,0 +1,6 @@
+Flop solves, round two: is more accuracy worth its time? Fixed 31 December 2026 before the first spot was solved. flopplay.py, percent of the pot a perfect opponent wins from our flop
+play, both seats, heads-up. Today's way is the one of round one: an all-in up to three pots expected on the turn, a raise on the river, 16 turn cards, 2 rivers each, 60 iterations.
+ - Choosing: spots 1200-1223. The candidate is the way with the lowest cost among those that take at most twice as long as today's.
+ - Confirming: spots 1300-1323, not used before, today's way and the candidate only. It replaces today's way if it is better there by more than two standard errors of the paired
+   difference. Otherwise nothing changes. No extra rounds.
+ - Spots whose long solve still has a gap above 1.0 percent of the pot are reported apart, for all ways alike.
