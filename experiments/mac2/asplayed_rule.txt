@@ -1,0 +1,5 @@
+Turn and river together, as the bot plays them. Fixed 30 December 2026 before the first spot. Spots 700-723, percent of the pot, both seats, asplayed.py.
+ - The number for the README: new turn solve with the gate.
+ - The new turn solve (a raise on the river) goes back out if, with the gate, it is worse here than the old one by more than two standard errors of the paired difference.
+ - The gate costs something against weak players (about 4 to 10 bb/100, never clearly shown). With the new turn solve it stays if a perfect opponent wins more without it by
+   more than two standard errors and by at least 0.5 percent of the pot. Otherwise it goes, after a match against the four weak bots with its own rule.

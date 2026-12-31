@@ -1,0 +1,6 @@
+Turn solves, second round. Fixed 30 December 2026, after the choosing stage of the first round (spots 300-323), before any spot of this one.
+Seen there: an all-in on the river helps when the stacks are at most ten pots and hurts at twenty. So: offer it only up to a number of pots.
+ - Only if the first round's candidate (one size and a raise) is confirmed; it is then "today's way" here.
+ - Choosing: spots 500-523. The candidate is the way with the lowest cost among those that take at most twice as long as today's.
+ - Confirming: spots 600-623, today's way and the candidate only. It replaces today's way if it is better by more than two standard errors of the paired difference.
+ - Spots whose long solve still has a gap above 0.5 percent of the pot are reported apart. No third round on this question.

@@ -1,0 +1,5 @@
+Flop solves: which shortcut to remove. Fixed 30 December 2026 before the first spot was solved. flopplay.py, percent of the pot a perfect opponent wins from our flop play, both seats.
+ - Choosing: spots 800-823. The candidate is the way with the lowest cost among those that take at most 2.5 times as long as today's.
+ - Confirming: spots 900-923, not used before, today's way and the candidate only. It replaces today's way if it is better there by more than two standard errors of the paired
+   difference. Otherwise nothing changes. No extra rounds.
+ - Spots whose long solve still has a gap above 1.0 percent of the pot are reported apart, for all ways alike.

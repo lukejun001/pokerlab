@@ -1,0 +1,7 @@
+Calibration before the flop at 25, 50 and 100bb: does the new one replace today's? Fixed 30 December 2026, before the Mac's numbers existed.
+ - The two preflop strategies play each other from both seats (preflop_duel.py): new calibration against today's (100bb: the stored one; 25 and 50bb: the constant
+   model). Flop pots are worth what the deep flop solve gives both ranges, on 96 fresh flops for each line (numbers 0-95), the same for both games.
+ - At each depth on its own: the new one is stored if it wins by more than two standard errors. Otherwise today's stays. No extra flops.
+ - If the new one loses or ties at 100bb because of noise (16 flops a line and round), the next try is a calibration with many more flops, judged on flops 96-191.
+ - Second calibration (added before any duel was played): 192 flops a line and round instead of 16, at 25, 50, 100 and 200bb, turns and rivers played out. It plays whatever is
+   in place after the first duel, on flops 96-191, and replaces it by the same rule. After that the calibration is finished.
