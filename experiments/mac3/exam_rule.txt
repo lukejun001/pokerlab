@@ -1,0 +1,2 @@
+Exam of the GTO strategy: LBR, an attacker that knows it, heads-up at 100bb with full solves (the table's settings), 3,000 hands without and 3,000 with its deep search. Fixed 31 December 2026.
+Report both with 95 percent intervals. It is a lower bound: no clear win for the attacker proves nothing, a clear win (more than two standard errors) is a hole to look for.

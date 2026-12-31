@@ -1,0 +1,9 @@
+Third attack: how much may the adaptive player risk? Fixed 31 December 2026 before the first hand. Player and drawn opponents: commit 334d8e1 (nobody has looked at the opponents).
+ - Four players meet the same opponents on the same cards: pure GTO, and the adaptive one with a limit of 2 (today), 5 and 10 percent of the pot.
+ - 50 hidden players, one session of 400 hands each; pure GTO, two switchers and three insiders (who know the limit in use), 800 hands each in sessions of 200.
+ - The error over the hidden players is the spread between the 50; over the others the spread between blocks of one opponent.
+ 1. A limit is sound if it is ahead of pure GTO over the hidden players by more than two standard errors and the five baiters together are not ahead of it, against pure GTO, by more
+    than two standard errors.
+ 2. A higher limit is better than 2 percent if it is ahead of it over the hidden players by more than two standard errors of the paired difference, and sound.
+ 3. The default is not changed by this alone: the owner decides, knowing that a perfect opponent may win up to the limit.
+ No extra rounds.

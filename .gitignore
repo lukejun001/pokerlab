@@ -6,4 +6,3 @@ results/*
 !results/.gitkeep
 datasets/
 external/
-tools/

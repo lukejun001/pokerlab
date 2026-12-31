@@ -1,0 +1,65 @@
+{
+ "name": "gto-exam-lbr",
+ "configs": [
+  {
+   "players": 2,
+   "seed": 7700,
+   "hands": 1500,
+   "chunk_size": 50,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto"
+     }
+    },
+    {
+     "type": "LBR",
+     "id": "Villain",
+     "params": {
+      "target": "gto",
+      "deep": false
+     }
+    }
+   ]
+  },
+  {
+   "players": 2,
+   "seed": 7701,
+   "hands": 1500,
+   "chunk_size": 50,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": true,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "gto"
+     }
+    },
+    {
+     "type": "LBR",
+     "id": "Villain",
+     "params": {
+      "target": "gto",
+      "deep": true
+     }
+    }
+   ]
+  }
+ ]
+}
