@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- G5's logic is compiled from its own source, so nothing has to be fetched. dotnet build -c Release -p:G5=PATH/TO/g5-poker-bot -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework Condition="'$(Net)' == ''">net10.0</TargetFramework>
+    <TargetFramework Condition="'$(Net)' != ''">$(Net)</TargetFramework>
+    <G5 Condition="'$(G5)' == ''">$(MSBuildThisFileDirectory)../../../external/g5/src</G5>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseAppHost>false</UseAppHost>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS0168;CS0219;CS0649;CS0169;CS0414;CS1591;CS8632;SYSLIB0050</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(G5)/src/G5.Logic/**/*.cs" Exclude="$(G5)/src/G5.Logic/bin/**;$(G5)/src/G5.Logic/obj/**" />
+    <None Include="$(G5)/redist/PreFlopEquities.txt;$(G5)/redist/full_stats_list_6max.bin;$(G5)/redist/full_stats_list_hu.bin">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>%(Filename)%(Extension)</Link>
+    </None>
+  </ItemGroup>
+</Project>

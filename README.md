@@ -204,6 +204,8 @@ pokerlab/
   connectors/
     slumbot.py       play against Slumbot's public heads-up API
     pokerth.py       bots as players at a PokerTH table
+    outside.py       two bots made by others as opponents (experiments/outside builds and locks them in)
+    outside_check.py do they play by the same rules? Random hands, asked in every spot
     pokerth_host.py  starts PokerTH's server and web page on this computer (pokerth_gate.cjs guards the page)
   table/
     game.py          a table for people and bots: seats, turns, what each browser may see

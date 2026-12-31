@@ -1,0 +1,12 @@
+; macOS sandbox for the outside bots: no way out to the network, nothing of the owner's files, writing only in one scratch folder.
+; sandbox-exec -D ROOT=<this checkout> -D HOME=<home folder> -D SCRATCH=<folder> -D PORT=localhost:8080 -f locked.sb PROGRAM
+(version 1)
+(allow default)
+(deny network*)
+(allow network-bind (local ip (param "PORT")))
+(allow network-inbound (local ip (param "PORT")))
+(deny file-write*)
+(allow file-write* (subpath (param "SCRATCH")) (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd"))
+(deny file-read* (subpath (param "HOME")))
+(allow file-read-metadata (subpath (param "HOME")))
+(allow file-read* (subpath (param "ROOT")))
