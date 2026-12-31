@@ -48,7 +48,9 @@ from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
 from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.blueprint import CALL, FOLD, RAISE, Tree
+from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import combo_index
+from pokerlab.solver.reads import Answer, answer
 from pokerlab.solver.resolve import Hand, Plan, resolve
 from pokerlab.strategies.adaptive import AdaptiveStrategy, human_style
 from pokerlab.strategies.base import Strategy
@@ -151,6 +153,7 @@ class Line:
         self.path: list[tuple[int, int]] = []  # (node, edge) of every action followed
         # The first raise the tree has nothing similar to: (its index in the history, length of ``path`` before it).
         self.odd: tuple[int, int] | None = None
+        self.first: tuple[int, int] | None = None  # the same for the first raise of all
         self._follow(obs, seats, [a for a in obs.history if a.street <= (Street.PREFLOP if preflop else last)])
 
     def _take(self, edge: int) -> None:
@@ -185,6 +188,8 @@ class Line:
             self._skip_absent()
             raises = a.type in (ActionType.BET, ActionType.RAISE)
             before = (k, len(self.path))
+            if raises:
+                self.first = self.first or before
             if raises and tree.player[self.node] < 0:
                 self.odd = self.odd or before
             if tree.player[self.node] < 0:
@@ -260,7 +265,7 @@ class BlueprintStrategy(Strategy):
     def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool | str = False,
                  solver: dict | None = None, resolve: bool = True, multiway: int = 0,
-                 multiway_ahead: bool = True, count_rake: bool = True, style: str | None = None) -> None:
+                 multiway_ahead: bool = True, count_rake: bool = True, style: str | None = None, reads: bool = False) -> None:
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
@@ -274,6 +279,9 @@ class BlueprintStrategy(Strategy):
         self.count_rake = count_rake  # as in ``GTOStrategy``, for the pots ``live`` solves; also: use a blueprint trained with rake if the table takes one
         self.live = MultiwayPlay(self, ahead=multiway_ahead) if multiway else None
         self.style = human_style(style, seed) if style else None  # a person's habits (``strategies.adaptive``)
+        self.reads = reads and exploit == "adaptive"  # answer raises before the flop with what we know of the others (``solver.reads``)
+        self.read_plans: dict[tuple, Answer] = {}
+        self.own: np.ndarray | None = None  # our range so far this hand, once a read has changed how we play it
         self.search = None
         if search or exploit:
             kind = AdaptiveStrategy if exploit == "adaptive" else ExploitStrategy if exploit else GTOStrategy
@@ -284,6 +292,7 @@ class BlueprintStrategy(Strategy):
 
     def new_hand(self, hand_id: int) -> None:
         super().new_hand(hand_id)  # ``fallback`` draws from the same stream
+        self.own = None
         if self.search:
             self.search.new_hand(hand_id)
 
@@ -321,6 +330,21 @@ class BlueprintStrategy(Strategy):
         """The hand solved with its real preflop sizes, if a raise in it calls for that."""
         if not self.resolve or line.odd is None or obs.history[line.odd[0]].street != Street.PREFLOP:
             return None
+        root, steps = line.odd
+        hand, plans = self._hand(obs, line, root), self.blueprint.plans
+        if hand not in plans:
+            if len(plans) > 5000:
+                plans.clear()
+            try:
+                plans[hand] = resolve(hand, line.reach(steps))
+                self.stats["resolved"] += 1
+            except ValueError as exc:
+                plans[hand] = None
+                self.stats[f"not resolved: {exc}"] += 1
+        return plans[hand]
+
+    def _hand(self, obs: Observation, line: Line, root: int) -> Hand:
+        """The betting before the flop with its real sizes and stacks, to be solved from action ``root`` on."""
         bb = obs.big_blind
         names = {ActionType.FOLD: "fold", ActionType.CALL: "call", ActionType.CHECK: "call",
                  ActionType.BET: "raise", ActionType.RAISE: "raise"}
@@ -339,22 +363,49 @@ class BlueprintStrategy(Strategy):
         stacks = [0.0] * 6
         for s, p in line.place.items():
             stacks[p] = round((obs.stacks[s] + spent[s]) / bb, 3)
-        root, steps = line.odd
-        hand = Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0),
+        return Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0),
                     table_rake(obs, self.count_rake).scaled(1 / bb))
-        plans = self.blueprint.plans
-        if hand not in plans:
-            if len(plans) > 5000:
-                plans.clear()
+
+    def _read_action(self, obs: Observation, line: Line) -> Action | None:
+        """Our answer to a raise if we have a read on somebody still in; None: as without one."""
+        if line.first is None or self.blueprint.buckets[0] != len(CLASSES):
+            return None
+        found = {p: self.search.preflop_read(s, obs.num_players) for s, p in line.place.items() if s != obs.seat and obs.in_hand[s]}
+        found = {p: r for p, r in found.items() if r and (r.loose or r.wild)}
+        if not found:
+            return None
+        root, steps = line.first
+        hand, played = self._hand(obs, line, root), self.own if self.own is not None else line.preflop_range(obs.seat)
+        key = (self.blueprint.spec["stack"], hand, tuple(sorted(found.items())), None if self.own is None else self.own.tobytes())
+        if key not in self.read_plans:
+            if len(self.read_plans) > 2000:
+                self.read_plans.clear()
+            spent = dict(zip(line.place.values(), (0.0,) * 6)) | {p: to for p, _, to in hand.history}
+            for p, blind in zip((4, 5), hand.blinds):
+                spent[p] = max(spent.get(p, 0.0), blind)
             try:
-                plans[hand] = resolve(hand, line.reach(steps))
-                self.stats["resolved"] += 1
+                self.read_plans[key] = answer(hand, line.reach(steps), found, self.search.risk * sum(spent.values()), played)
             except ValueError as exc:
-                plans[hand] = None
-                self.stats[f"not resolved: {exc}"] += 1
-        return plans[hand]
+                self.stats[f"read not solved: {exc}"] += 1
+                self.read_plans[key] = None
+        got = self.read_plans[key]
+        if got is None or not got.trust or not got.plan.actions:
+            return None
+        self.stats["preflop reads"] += 1
+        self.stats["preflop reads, gain expected (bb)"] += got.gain
+        self.stats["preflop reads, risk (bb)"] += got.risk
+        if self.own is None:
+            self.own = played if played is not None else got.plan.ranges[line.place[obs.seat]]
+        return self._planned_action(obs, got.plan)
+
+    def _remember(self, column: np.ndarray) -> None:
+        """What we did with each class of hands now, once this hand is not played as stored any more."""
+        if self.own is not None:
+            self.own = self.own * column
 
     def _preflop_range(self, obs: Observation, seat: int) -> np.ndarray | None:
+        if seat == obs.seat and self.own is not None and self.own.max() > 0:
+            return self.own
         self._near_solved_depth(obs)
         line = Line(self.blueprint, obs, preflop=True)
         plan = self._plan(obs, line)
@@ -384,6 +435,7 @@ class BlueprintStrategy(Strategy):
         probs = plan.strategy[:, board_buckets(())[combo_index(obs.hole_cards)]]
         probs = np.where(probs < self.min_probability, 0, probs)
         k = self.rng.choices(range(len(probs)), weights=probs.tolist())[0]
+        self._remember(plan.strategy[k])
 
         def action(k: int) -> Action:
             if plan.actions[k] == "fold":
@@ -435,6 +487,9 @@ class BlueprintStrategy(Strategy):
         line = Line(self.blueprint, obs)
         tree = self.blueprint.tree
         if obs.street == Street.PREFLOP:
+            action = self._read_action(obs, line) if self.reads else None
+            if action:
+                return action
             plan = self._plan(obs, line)
             action = self._planned_action(obs, plan) if plan else None
             if action:
@@ -462,6 +517,8 @@ class BlueprintStrategy(Strategy):
             odds = self.style.settled(self.style.sharper(dict(zip(edges, probs.tolist()))), kind)
             probs = np.array([odds.get(e, 0.0) for e in edges])
         edge = self.rng.choices(edges, weights=probs.tolist())[0]
+        if obs.street == Street.PREFLOP:
+            self._remember(self.blueprint.strategy(line.node)[:, edge - tree.start[line.node]])
 
         def action(edge: int) -> Action:
             kind = tree.action[edge]
