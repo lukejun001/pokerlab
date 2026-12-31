@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from outside_fakes import STREETS, Referee
+from outside_fakes import answer
 
 from pokerlab.connectors.outside import G5Agent, OutsideError, SharinganAgent, events, posted
 from pokerlab.connectors.outside_check import check
@@ -16,30 +16,6 @@ from pokerlab.engine.actions import ActionType
 from pokerlab.engine.observations import ActionRecord, Street
 
 FAKES = [sys.executable, str(Path(__file__).with_name("outside_fakes.py"))]
-
-
-def answer(q):
-    """What ``sharingan-serve`` would say about the rules, from the request alone; it plays the smallest raise or calls."""
-    seats = [p["seat"] for p in q["players"]]
-    k = seats.index(q["button_seat"]) + 1
-    ring = seats[k:] + seats[:k]
-    stacks = {p["seat"]: p["stack_start"] for p in q["players"]}
-    table = Referee([stacks[s] for s in ring], q["small_blind"], q["big_blind"])
-    for h in q["history"]:
-        while STREETS.index(h["street"]) > table.street:
-            table.deal()
-        assert ring[table.turn] == h["seat"] and not table.closed
-        table.play("raise" if h["type"] in ("bet", "raise") else h["type"], h.get("to"))
-    while len(q["board"]) > [0, 3, 4, 5][table.street]:
-        table.deal()
-    assert ring[table.turn] == q["hero_seat"] and len(q["hole_cards"]) == 2
-    price, room = table.price(), table.raising()
-    call = {"type": "call", "to": table.bet[table.turn] + price} if price else {"type": "check"}
-    up = {"type": "raise", "to": room[0]} if room else call
-    return {"street": STREETS[table.street], "action": up, "source": "blueprint", "fallback_reason": None,
-            "probs": [{**up, "p": 0.75}, {**call, "p": 0.25}] if room else [{**call, "p": 1.0}],
-            "legal": {"fold": bool(price), "check": not price, "call": {"to": 0, "added": price, "all_in": False} if price else None,
-                      "raise": {"min_to": room[0], "max_to": room[1]} if room else None}}
 
 
 @pytest.fixture
@@ -87,6 +63,16 @@ def test_sharingan_gets_the_hand_as_our_engine_plays_it(server, players):
     q = server.seen[-1]
     assert (q["small_blind"], q["big_blind"]) == (50, 100) and all(p["stack_start"] == 10000 for p in q["players"])
     assert not q["options"]["search"] and "hole_cards" in q and "holes" not in json.dumps(q)
+
+
+def test_sharingan_line_by_line():
+    command = [*FAKES, "sharingan"]
+    bots = [SharinganAgent(command=command), SharinganAgent(command=command)]
+    for bot in bots:
+        out = check(bot, hands=20)
+        assert not out["differences"], out["examples"]
+    assert bots[0].programs is bots[1].programs and len([p for c, p in bots[0].programs.items() if c == tuple(command)]) == 1
+    bots[0].programs.pop(tuple(command)).close()
 
 
 @pytest.mark.parametrize("players", [2, 3, 6])

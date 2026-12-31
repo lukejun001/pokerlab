@@ -4,8 +4,9 @@ Nothing of theirs is in here. Each bot runs as a program of its own, started and
 ``experiments/outside``: no network, no other files. We only send it what its player may see, the public hand so
 far and its own two cards, and read its answer:
 
-* ``SharinganAgent`` asks a local ``sharingan-serve`` (github.com/markokraemer/poker-sharingan, Apache-2.0), which
-  gets the whole hand with every question and remembers nothing.
+* ``SharinganAgent`` asks SHARINGAN (github.com/markokraemer/poker-sharingan, Apache-2.0), through a program that answers
+  line by line or through its own ``sharingan-serve`` on this computer. It gets the whole hand with every question and
+  remembers nothing.
 * ``G5Agent`` talks to ``experiments/outside/g5`` (github.com/Nemandza82/g5-poker-bot, MIT), the winner of the
   six-player event of the 2018 Annual Computer Poker Competition. It learns its opponents from hand to hand.
 
@@ -115,72 +116,6 @@ class OutsideAgent(Agent):
         return Action(ActionType.RAISE if ActionType.RAISE in legal else ActionType.BET, size)
 
 
-class SharinganAgent(OutsideAgent):
-    """``url``: a ``sharingan-serve`` on this computer. ``search``: let it solve turns and rivers at the table."""
-
-    archetype = "Sharingan"
-
-    def __init__(self, agent_id=None, seed=0, url: str = "http://127.0.0.1:8080", search: bool = False,
-                 timeout: float = 30.0, **params) -> None:
-        super().__init__(agent_id, seed, **params)
-        if urlsplit(url).scheme != "http" or urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
-            raise ValueError("only a server on this computer")
-        self.url, self.search, self.timeout = url.rstrip("/"), search, timeout
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
-
-    def request(self, obs: Observation) -> dict:
-        """The question as ``POST /v1/act`` wants it: every amount is a street total in chips of 1/100 big blind."""
-        k = self.scale(obs)
-        seats = sorted(obs.seat_positions)
-        done, paid = events(obs.history, posted(obs.seat_positions, obs.game.small_blind, obs.game.big_blind))
-        history = []
-        for e in done:
-            line = {"seat": e.seat, "street": e.street.name.lower(), "type": e.type.value}
-            if e.type in RAISES:
-                line["to"] = e.to * k
-            history.append(line)
-        return {
-            "hand_id": str(obs.hand_id), "small_blind": UNIT // 2, "big_blind": UNIT, "button_seat": obs.button_seat,
-            "hero_seat": obs.seat, "hole_cards": [card_str(c) for c in obs.hole_cards],
-            "board": [card_str(c) for c in obs.board],
-            "players": [{"seat": s, "stack_start": (obs.stacks[s] + paid[s]) * k} for s in seats],
-            "history": history,
-            "options": {"seed": self.rng.randrange(2 ** 53), "search": self.search, "include_probs": True},
-        }
-
-    def ask(self, body: dict) -> dict:
-        request = urllib.request.Request(self.url + "/v1/act", data=json.dumps(body).encode(), method="POST",
-                                         headers={"Content-Type": "application/json"})
-        try:
-            with self.opener.open(request, timeout=self.timeout) as answer:
-                return json.loads(answer.read().decode())
-        except urllib.error.HTTPError as e:
-            raise OutsideError(f"it refused the hand ({e.code}): {e.read().decode(errors='replace')[:300]}") from None
-        except (OSError, ValueError) as e:
-            raise OutsideError(f"no answer: {e}") from None
-
-    def act(self, obs: Observation) -> Action:
-        k, answer = self.scale(obs), self.ask(self.request(obs))
-        legal, now = answer["legal"], obs.bets[obs.seat]
-        self.same("the street", answer["street"], obs.street.name.lower())
-        self.same("checking for free", legal["check"], ActionType.CHECK in obs.legal_actions)
-        self.same("the price of a call", legal["call"]["added"] if legal["call"] else 0, obs.to_call * k)
-        self.same("the smallest raise", legal["raise"] and legal["raise"]["min_to"], obs.min_raise_to and obs.min_raise_to * k)
-        self.same("the biggest raise", legal["raise"] and legal["raise"]["max_to"], obs.max_raise_to and obs.max_raise_to * k)
-        self.counts["decisions"] += 1
-        self.counts[answer["source"]] += 1
-        if answer.get("fallback_reason"):  # it did not know the spot and played by a rule of thumb: watch how often
-            self.counts["fallback: " + answer["fallback_reason"].split(":")[0]] += 1
-
-        def ours(a: dict) -> Action:
-            to = a.get("to")
-            return self.fitting(obs, a["type"], None if to is None else max(now, round(to / k)))
-
-        chosen = ours(answer["action"])
-        options = [(ours(p), p["p"]) for p in answer.get("probs") or []]
-        return with_odds(chosen, options) if any(a == chosen for a, _ in options) else chosen
-
-
 class Lines:
     """A program that reads one JSON line and answers with one."""
 
@@ -221,6 +156,82 @@ class Lines:
         if "error" in answer:
             raise OutsideError(f"it reports: {answer['error'][:300]}")
         return answer
+
+
+class SharinganAgent(OutsideAgent):
+    """``command`` starts the program that answers line by line (``experiments/outside/sharingan``); all agents of this process
+    share it, since it remembers nothing. Or ``url``: a ``sharingan-serve`` on this computer. ``search``: let it solve
+    turns and rivers at the table."""
+
+    archetype = "Sharingan"
+
+    programs: dict[tuple[str, ...], Lines] = {}
+
+    def __init__(self, agent_id=None, seed=0, url: str = "http://127.0.0.1:8080", command: list[str] | None = None, cwd: str | None = None,
+                 search: bool = False, timeout: float = 60.0, **params) -> None:
+        super().__init__(agent_id, seed, **params)
+        if urlsplit(url).scheme != "http" or urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("only a server on this computer")
+        self.url, self.search, self.timeout = url.rstrip("/"), search, timeout
+        self.command, self.cwd = tuple(command or ()), cwd
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy
+
+    def request(self, obs: Observation) -> dict:
+        """The question as ``POST /v1/act`` wants it: every amount is a street total in chips of 1/100 big blind."""
+        k = self.scale(obs)
+        seats = sorted(obs.seat_positions)
+        done, paid = events(obs.history, posted(obs.seat_positions, obs.game.small_blind, obs.game.big_blind))
+        history = []
+        for e in done:
+            line = {"seat": e.seat, "street": e.street.name.lower(), "type": e.type.value}
+            if e.type in RAISES:
+                line["to"] = e.to * k
+            history.append(line)
+        return {
+            "hand_id": str(obs.hand_id), "small_blind": UNIT // 2, "big_blind": UNIT, "button_seat": obs.button_seat,
+            "hero_seat": obs.seat, "hole_cards": [card_str(c) for c in obs.hole_cards],
+            "board": [card_str(c) for c in obs.board],
+            "players": [{"seat": s, "stack_start": (obs.stacks[s] + paid[s]) * k} for s in seats],
+            "history": history,
+            "options": {"seed": self.rng.randrange(2 ** 53), "search": self.search, "include_probs": True},
+        }
+
+    def ask(self, body: dict) -> dict:
+        if self.command:
+            program = self.programs.get(self.command)
+            if program is None or program.process.poll() is not None:
+                program = self.programs[self.command] = Lines(list(self.command), self.cwd)
+            return program.ask(body, self.timeout)
+        request = urllib.request.Request(self.url + "/v1/act", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with self.opener.open(request, timeout=self.timeout) as answer:
+                return json.loads(answer.read().decode())
+        except urllib.error.HTTPError as e:
+            raise OutsideError(f"it refused the hand ({e.code}): {e.read().decode(errors='replace')[:300]}") from None
+        except (OSError, ValueError) as e:
+            raise OutsideError(f"no answer: {e}") from None
+
+    def act(self, obs: Observation) -> Action:
+        k, answer = self.scale(obs), self.ask(self.request(obs))
+        legal, now = answer["legal"], obs.bets[obs.seat]
+        self.same("the street", answer["street"], obs.street.name.lower())
+        self.same("checking for free", legal["check"], ActionType.CHECK in obs.legal_actions)
+        self.same("the price of a call", legal["call"]["added"] if legal["call"] else 0, obs.to_call * k)
+        self.same("the smallest raise", legal["raise"] and legal["raise"]["min_to"], obs.min_raise_to and obs.min_raise_to * k)
+        self.same("the biggest raise", legal["raise"] and legal["raise"]["max_to"], obs.max_raise_to and obs.max_raise_to * k)
+        self.counts["decisions"] += 1
+        self.counts[answer["source"]] += 1
+        if answer.get("fallback_reason"):  # it did not know the spot and played by a rule of thumb: watch how often
+            self.counts["fallback: " + answer["fallback_reason"].split(":")[0]] += 1
+
+        def ours(a: dict) -> Action:
+            to = a.get("to")
+            return self.fitting(obs, a["type"], None if to is None else max(now, round(to / k)))
+
+        chosen = ours(answer["action"])
+        options = [(ours(p), p["p"]) for p in answer.get("probs") or []]
+        return with_odds(chosen, options) if any(a == chosen for a, _ in options) else chosen
 
 
 class G5Agent(OutsideAgent):

@@ -14,6 +14,7 @@ import json
 import random
 import time
 from collections import Counter
+from pathlib import Path
 
 from pokerlab.agents.base import Agent
 from pokerlab.connectors.outside import G5Agent, OutsideError, SharinganAgent
@@ -95,9 +96,10 @@ def main(argv=None) -> int:
     p.add_argument("--stack", type=int, default=100, help="in big blinds")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--url", default="http://127.0.0.1:8080")
-    p.add_argument("--command", type=json.loads, help="starts the G5 bridge, as a JSON list")
+    p.add_argument("--command", help="starts the bot's program: a JSON list, or the name of a file with one")
     a = p.parse_args(argv)
-    bot = SharinganAgent(seed=a.seed, url=a.url) if a.bot == "sharingan" else G5Agent(seed=a.seed, command=a.command)
+    command = a.command and json.loads(a.command if a.command.lstrip().startswith("[") else Path(a.command).read_text(encoding="utf-8"))
+    bot = SharinganAgent(seed=a.seed, url=a.url, command=command) if a.bot == "sharingan" else G5Agent(seed=a.seed, command=command)
     out = check(bot, a.hands, stack_bb=a.stack, seed=a.seed)
     print(json.dumps(out, indent=1, default=str))
     print("SAME RULES" if not out["differences"] else "THE RULES DIFFER")

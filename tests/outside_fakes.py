@@ -72,6 +72,39 @@ class Referee:
         self.follow()
 
 
+def answer(q):
+    """What ``sharingan-serve`` would say about the rules, from the request alone; it plays the smallest raise or calls."""
+    seats = [p["seat"] for p in q["players"]]
+    k = seats.index(q["button_seat"]) + 1
+    ring = seats[k:] + seats[:k]
+    stacks = {p["seat"]: p["stack_start"] for p in q["players"]}
+    table = Referee([stacks[s] for s in ring], q["small_blind"], q["big_blind"])
+    for h in q["history"]:
+        while STREETS.index(h["street"]) > table.street:
+            table.deal()
+        assert ring[table.turn] == h["seat"] and not table.closed
+        table.play("raise" if h["type"] in ("bet", "raise") else h["type"], h.get("to"))
+    while len(q["board"]) > [0, 3, 4, 5][table.street]:
+        table.deal()
+    assert ring[table.turn] == q["hero_seat"] and len(q["hole_cards"]) == 2
+    price, room = table.price(), table.raising()
+    call = {"type": "call", "to": table.bet[table.turn] + price} if price else {"type": "check"}
+    up = {"type": "raise", "to": room[0]} if room else call
+    return {"street": STREETS[table.street], "action": up, "source": "blueprint", "fallback_reason": None,
+            "probs": [{**up, "p": 0.75}, {**call, "p": 0.25}] if room else [{**call, "p": 1.0}],
+            "legal": {"fold": bool(price), "check": not price, "call": {"to": 0, "added": price, "all_in": False} if price else None,
+                      "raise": {"min_to": room[0], "max_to": room[1]} if room else None}}
+
+
+def sharingan():
+    for line in sys.stdin:
+        try:
+            out = answer(json.loads(line))
+        except Exception as e:
+            out = {"error": f"{type(e).__name__}: {e}"}
+        print(json.dumps(out), flush=True)
+
+
 def g5():
     """The bridge's protocol; it calls or checks, and raises to twice the price when the hand number is even."""
     sit = table = None
@@ -114,4 +147,4 @@ def g5():
 
 
 if __name__ == "__main__":
-    g5()
+    sharingan() if sys.argv[1:] == ["sharingan"] else g5()
