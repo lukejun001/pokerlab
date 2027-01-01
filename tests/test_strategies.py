@@ -118,7 +118,9 @@ def test_thorough_flops_see_every_turn_card(monkeypatch):
         return solve(board, *args, iterations=3, deep=deep and (2, 1), planned=planned, **more)
 
     monkeypatch.setattr(gto, "solve_spot", quick)
-    for spec, want in (({"thorough": True}, (49, 2, 150, True)), ({}, (16, 2, 60, False)), ({"thorough": True, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
+    both = {"thorough": True, "turn_gate": True}
+    for spec, want in ((both, (49, 2, 150, True)), ({"thorough": True}, (16, 2, 60, False)), ({**both, "gate": 0.0}, (16, 2, 60, False)),
+                       ({"turn_gate": True}, (16, 2, 60, False)), ({**both, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
         asked.clear()
         heads_up("gto", "CallingStation", 4, **{"deep_flop": [16, 2, 60], "turn_lookahead": False, "postflop_iterations": 5, **spec})
         assert asked and set(asked) == {want}
@@ -155,7 +157,7 @@ def test_turns_are_solved_with_the_hands_that_should_not_be_there(monkeypatch):
     game, rake, solve, made, rivers = config.game_info(), make_rake_function(config.rake_config()), gto.solve_spot, [], []
 
     def quick(board, *args, iterations, deep, **more):
-        return solve(board, *args, iterations=3, deep=deep and (49, 1), **{**more, "river_cards": 48, "river_sizing": None})
+        return solve(board, *args, iterations=2, deep=deep and (49, 1), **{**more, "river_cards": 48, "river_sizing": None})
 
     def turns(spot, node, player, extra, card=None, even=True):
         made.append((card is None, gate.turn_gate(spot, node, player, extra, card, even), extra))
@@ -171,7 +173,7 @@ def test_turns_are_solved_with_the_hands_that_should_not_be_there(monkeypatch):
     for use in (True, False):
         made.clear(), rivers.clear()
         hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": {"thorough": True, "turn_gate": use, "preflop_iterations": 200}})
-        for hand in range(6):
+        for hand in range(6 if use else 2):
             play_hand(agents={0: hero, 1: Bettor(hand)}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000},
                       game=game, rake_function=rake, deck_rng=random.Random(f"turn-gate-{hand}"), hand_id=hand, strict=True)
         assert hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error

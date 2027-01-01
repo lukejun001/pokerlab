@@ -163,8 +163,8 @@ class GTOStrategy(Strategy):
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
         self.river_iterations = river_iterations  # cheap: 0.2 s, and under 0.1% of the pot from settled
-        # ``thorough``: take the time a real game leaves. Flops see every turn card, turns expect our whole river menu and all are solved for
-        # longer, for about eight times the work on flop and turn and three on the river. Best with a few cores (``solver.cores``).
+        # ``thorough``: take the time a real game leaves. Turns expect our whole river menu, turns and rivers are solved for longer, for about
+        # eight times the work on the turn and three on the river. Best with a few cores (``solver.cores``).
         self.river_menu = self.sizing if thorough else None  # None: the small one of ``solver.lookahead``
         if thorough:
             self.lookahead_iterations, self.river_iterations = max(lookahead_iterations, 300), max(river_iterations, 1000)
@@ -173,9 +173,11 @@ class GTOStrategy(Strategy):
         if flop_model and self.leaf_model is None:
             raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
         # Flops solved with the turn and river played out (solver.deepflop): (turn cards, rivers for
-        # each, iterations). Two to eight seconds of one core for a decision instead of one or two; ``thorough`` takes 7.5 times that.
+        # each, iterations). Two to eight seconds of one core for a decision instead of one or two.
         self.deep_flop = tuple(deep_flop) if deep_flop else None
-        self.long_flop = bool(thorough and deep_flop)
+        # With ``thorough`` and ``turn_gate``: flops see every turn card and are solved longer (7.5 times the work), and turns also meet the hands
+        # the flop should have sorted out. Only together: cleaner flop ranges taken for granted on the turn cost more than they win.
+        self.long_flop = self.turn_gate = bool(thorough and deep_flop and turn_gate and gate)
         if self.long_flop:
             self.deep_flop = tuple(max(a, b) for a, b in zip(deep_flop, (49, 2, 150)))
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
@@ -190,8 +192,6 @@ class GTOStrategy(Strategy):
         # weight next to the expected range. 0 trusts the turn completely.
         self.gate = gate
         self.count_rake = count_rake  # every solve pays out what the table's rake leaves
-        # The same on the turn, for hands the flop should have sorted out. Only after flops that saw every turn card.
-        self.turn_gate = turn_gate and self.long_flop
         self._gate: tuple[tuple, Gate | None] | None = None  # for the street being played: (from where on, gate)
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
