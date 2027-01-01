@@ -502,7 +502,7 @@ the river with equity leaves (one core; real ranges are narrower). The two
 defaults cost more: the flop model makes a flop solve three to four times
 slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 3 to 11 s;
 `table` and `pokerth` share it out over up to four cores, which about halves that, and turns
-likewise (`solver/cores.py`). Use
+likewise (`solver/cores.py`), also with three or four players (a turn with three: 6 s on one core, 4 s on two). Use
 `gto?deep_flop=null&turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
 are solved once per process and cached.
 
@@ -1110,7 +1110,11 @@ And that step gets worse. A flop solved longer leaves cleaner ranges: a hand tha
 check, and a turn solve that takes the ranges for granted can be fooled with it. On the first two spots on which a whole hand was
 measured (flop, turn and river as played) this cost more than the better flop play won. So `thorough=true` alone keeps
 the default flops. With `turn_gate=true` they are solved longer and the turn also meets the hands that should not be there, as the river
-does (`solver/gate.py`): a hand may come along if the turn pays it more than the flop solution did. Off by default, still being measured.
+does (`solver/gate.py`): a hand may come along if the turn pays it more than the flop solution did.
+
+Measured on 32 new spots after choosing on 12 others, with the longer flop solve, both seats: what a player who knows all our answers wins on the
+flop, the step and the turn is 3.11 +/- 0.34% of the pot with the ranges taken for granted and 2.24 +/- 0.19% with the gate. Better by 0.88 +/- 0.26,
+on 23 of the 32, median 0.23: mostly a protection against the bad spots. Off by default until whole hands, rivers solved afresh, say the same.
 
 The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
