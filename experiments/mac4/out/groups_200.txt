@@ -1,0 +1,2 @@
+3 cards: 470,400 hands, 200 buckets, rms distance 0.086
+4 cards: 676,800 hands, 200 buckets, rms distance 0.104
