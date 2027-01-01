@@ -428,6 +428,49 @@ def test_a_flop_expects_a_shove_on_the_turn_and_a_raise_on_the_river():
         assert turn.sub.n_act.max() == 3  # a river bet is folded, called or raised
 
 
+@pytest.mark.parametrize("turns, rivers", [(49, 2), (49, 5)])
+def test_a_few_rivers_put_right_check_down_to_exact_equity(turns, rivers):
+    from pokerlab.solver.deepflop import DeepFlopSolver
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    checks = Sizing(bets=(), raises=(), all_in=False)
+    tree, reach, combos, board, stacks = _flop_spot(24)
+    pays = ComboPayoffs(combos[0], combos[1], board, 2000)
+    every, few, plain = (DeepFlopSolver(tree, reach, pays, combos, board, stacks, turns, n, checks, checks, even=even)
+                         for n, even in ((48, False), (rivers, True), (rivers, False)))
+    for solver in (every, few, plain):
+        solver.iterate(20)
+    assert np.allclose(every.expected_values(), few.expected_values(), atol=0.1)
+    assert not np.allclose(every.expected_values(), plain.expected_values(), atol=0.5)
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    every, few = (LookaheadSolver(tree, reach, payoffs, combos, board, behind, checks, n, even=True) for n in (None, rivers))
+    for solver in (every, few):
+        solver.iterate(20)
+    assert every.adjust is None and np.allclose(every.expected_values(), few.expected_values(), atol=0.05)
+
+
+@pytest.mark.parametrize("planned", [None, 60])
+def test_the_average_is_weighted_as_the_schedule_says(planned):
+    from pokerlab.solver.safe import _weight
+
+    tree, reach, payoffs, *_ = _turn_spot()
+    solver = StreetSolver(tree, reach, payoffs)
+    solver.planned = planned
+    solver.iterate(60)
+    assert np.allclose(solver.strategy_sum[0].sum(axis=0), reach[0] * _weight(solver, 0, 60))
+    early = solver.exploitability_pct()
+    solver.iterate(60)  # going on past the plan, as ``safe.lean`` does
+    assert solver.exploitability_pct() < early < 1.0
+
+
+def test_a_planned_flop_solve_ends_closer_to_settled():
+    board = tuple(parse_cards("Kd8h4c"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.15, 1.0, 0.0) * card_mask(board) for s in (1, 2))
+    left = [solve_spot(board, ranges, 1000.0, (0.0, 0.0), (4000.0, 4000.0), 0, Sizing(), 100.0, iterations=60, samples=100, deep=(6, 2),
+                       planned=planned).solver.exploitability_pct() for planned in (False, True)]
+    assert left[1] < left[0]
+
+
 def test_threads_do_not_change_a_deep_flop():
     from pokerlab.solver.cores import use_threads
     from pokerlab.solver.deepflop import DeepFlopSolver
@@ -571,6 +614,69 @@ def test_hands_that_should_not_be_there_find_nothing_on_the_river():
     # Chips a hand finds beyond what the turn solution gave it, by the whole range and by the hands we expect; the pot is 1000.
     assert paid["trusting"][0] > 60 and paid["gated"][0] < 0.5 * paid["trusting"][0]
     assert paid["gated"][1] < 0  # those get no more than they were promised
+
+
+def _flop_with_rivers_put_right(board, ranges, turns):
+    from pokerlab.solver.deepflop import DeepFlopSolver
+    from pokerlab.solver.postflop import SpotSolution
+
+    combos, stacks = tuple(np.flatnonzero(r) for r in ranges), (4000.0, 4000.0)
+    tree = build_street(1000.0, (0.0, 0.0), stacks, 0, Sizing(), 100.0)
+    solver = DeepFlopSolver(tree, tuple(r[c] for r, c in zip(ranges, combos)), ComboPayoffs(*combos, board, 100), combos, board, stacks,
+                            turns, 2, even=True)
+    solver.iterate(60)
+    return SpotSolution(solver, combos, board, stacks, True, ranges)
+
+
+def test_the_gate_on_the_turn_pays_what_the_flop_solution_did():
+    from pokerlab.solver.gate import turn_gate
+
+    board = tuple(parse_cards("Kd8h4c"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.1, 1.0, 0.0) * card_mask(board) for s in (1, 2))
+    flop = _flop_with_rivers_put_right(board, ranges, 3)
+    solver, unseen = flop.solver, next(c for c in range(52) if c not in board and c not in flop.solver.turns)
+    for player in (0, 1):
+        for leaf in solver.leaves[:4]:
+            reach, theirs = solver.average_reach(1 - player)[leaf], flop.combos[player]
+            total = -flop.tree.nodes[leaf].bets[player] * solver.payoffs.mass(player, reach)
+            for at, card in enumerate(solver.turns):
+                alive = [t.alive[1 - player] > 0 for t in solver.after][at]
+                gate = turn_gate(flop, leaf, player, ranges[player], card)
+                on = card_mask((*board, card))[theirs]
+                worth = np.zeros(len(theirs))
+                worth[on] = gate.worth(flop.combos[1 - player][alive], reach[alive], theirs[on])
+                total += worth * solver.weight[player]
+            assert np.allclose(total, solver._values(leaf, player, reach, True), rtol=1e-3, atol=0.5)
+            assert turn_gate(flop, leaf, player, ranges[player], unseen) is None
+    assert turn_gate(flop, 0, 0, ranges[0], solver.turns[0]) is None  # not an end of the flop
+
+
+def test_hands_that_should_not_be_there_find_less_on_the_turn():
+    from pokerlab.solver.gate import GatedTurn, turn_gate
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    board = tuple(parse_cards("Kd8h4c"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.25, 1.0, 0.0) * card_mask(board) for s in (1, 2))
+    flop = _flop_with_rivers_put_right(board, ranges, 4)
+    checked = flop.tree.child(0, "check")
+    leaf, card = flop.tree.child(checked, "check"), flop.solver.turns[0]
+    now = (*board, card)
+    after = tuple(r * flop.full_strategy(n)[0] * card_mask(now) for r, n in zip(ranges, (0, checked)))
+    gate = turn_gate(flop, leaf, 1, flop.given[1], card)
+    every, found = np.flatnonzero(ranges[1] * card_mask(now)), {}
+    for name, use in (("trusting", None), ("gated", gate)):
+        spot = solve_spot(now, after, 1000.0, (0.0, 0.0), (4000.0, 4000.0), 0, Sizing(), 100.0, iterations=100, lookahead=True, river_cards=6, gate=use)
+        ours, weights = spot.combos[0], spot.solver.ranges[0]
+        assert isinstance(spot.solver, GatedTurn) == (use is not None)
+        judge = LookaheadSolver(spot.tree, (weights, np.ones(len(every))), ComboPayoffs(ours, every, now, 48), (ours, every), now, (4000.0, 4000.0), river_cards=6)
+        for i, n in enumerate(spot.tree.nodes):
+            if n.kind == "decision" and n.player == 0:
+                judge.strategy_sum[i][:] = spot.solver.average_strategy(i)
+        judge._sub_sums = (spot.solver._sub_sums[0], judge._sub_sums[1])
+        value, promised = judge._values(0, 1, weights, True), gate.worth(ours, weights, every)
+        before = ranges[1][every]
+        found[name] = np.maximum(value - promised, 0) @ before / (judge.payoffs.mass(1, weights) @ before)
+    assert found["gated"] < 0.6 * found["trusting"]
 
 
 def test_a_gate_nobody_or_everybody_takes():

@@ -88,18 +88,39 @@ class RiverCards:
             self.same.append(same)
 
 
+def check_down(river: RiverCards, payoffs) -> tuple[np.ndarray, np.ndarray]:
+    """What a sample of river cards gets wrong when both players check it down: the exact equity (``payoffs.ev``) less the
+    sample's, for every pair of hands, per player. Added to the sampled values it takes most of the luck of the sample out."""
+    valid = payoffs.ev[0] + payoffs.ev[1].T
+    won = np.zeros_like(valid)
+    dense = []
+    for p in (0, 1):
+        s = np.full(river.live[p].shape, -1, np.int64)
+        for k, n in enumerate(river.count[p]):
+            s[k, river.live[p][k, :n]] = river.rank[p][k, :n]
+        dense.append(s)
+    both = np.zeros_like(valid)
+    for a, b in zip(*dense):
+        live = (a >= 0)[:, None] & (b >= 0)
+        both += live
+        won += live * ((a[:, None] > b) + 0.5 * (a[:, None] == b)).astype(DTYPE)
+    sampled = won * valid * river.weight[0][:, None], ((both - won) * valid).T * river.weight[1][:, None]
+    return tuple(np.ascontiguousarray(e - s, DTYPE) for e, s in zip(payoffs.ev, sampled))
+
+
 class LookaheadSolver(BulkSolver):
     """CFR over a turn tree whose leaves continue into river subtrees for all river cards."""
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
                  board: tuple[int, ...], stacks: tuple[float, float], river_sizing: Sizing = RIVER_SIZING,
-                 river_cards: int | None = None) -> None:
+                 river_cards: int | None = None, even: bool = False) -> None:
         super().__init__(tree, ranges, payoffs)
         if len(board) != 4:
             raise ValueError("lookahead solving needs a turn board")
         self.cards = river_sample(board, river_cards)
         self.river = RiverCards(combos, board, self.cards)
         self.weight = self.river.weight
+        self.adjust = check_down(self.river, payoffs) if even and len(self.cards) < 48 else None  # see ``check_down``
         self.leaves = [i for i, node in enumerate(tree.nodes) if node.kind == LEAF and not node.all_in]
         self.subtrees: dict[int, StreetTree] = {}
         for i in self.leaves:
@@ -142,7 +163,10 @@ class LookaheadSolver(BulkSolver):
             values = sweep(slice(0, k))
         turn_bets = self.flat.bets[self.leaves, p]
         mass = self.payoffs.mass(p, np.ascontiguousarray(reach_o.T))
-        return values * self.weight[p] - (mass * turn_bets).T
+        values = values * self.weight[p] - (mass * turn_bets).T
+        if self.adjust:
+            values += (self.adjust[p] @ reach_o.T.astype(DTYPE)).T * self.flat.won[self.leaves][:, None]
+        return values
 
     def river_strategy(self, leaf: int, card: int, p: int) -> dict[int, np.ndarray]:
         """How ``p`` plays the river after ``leaf`` when ``card`` falls: node of ``subtrees[leaf]`` -> (actions, turn hands)."""

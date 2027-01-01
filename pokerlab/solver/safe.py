@@ -46,10 +46,9 @@ def worst(solver: StreetSolver, p: int) -> float:
     return float(solver.ranges[q] @ solver._values(0, q, solver.ranges[p], True)) / max(solver.pair_mass(), 1e-12)
 
 
-def _weight(first: int, last: int) -> float:
+def _weight(solver: StreetSolver, first: int, last: int) -> float:
     """Total weight of the iterations ``first + 1 .. last`` in the average (see ``StreetSolver._schedule``)."""
-    t = np.arange(first + 1, last + 1, dtype=float)
-    return float((t ** 3).sum())
+    return float(solver.weight_of(np.arange(first + 1, last + 1, dtype=float)).sum())
 
 
 def lean(solver: StreetSolver, p: int, read: dict[int, tuple[float, np.ndarray]], iterations: int, limit: float,
@@ -85,7 +84,7 @@ def lean(solver: StreetSolver, p: int, read: dict[int, tuple[float, np.ndarray]]
     new = [a.copy() for a in plans(solver, p)]
 
     def keep(share: float) -> None:
-        a, b = (1 - share) / _weight(0, done), share / _weight(since, solver.iterations)
+        a, b = (1 - share) / _weight(solver, 0, done), share / _weight(solver, since, solver.iterations)
         for now, then, late in zip(plans(solver, p), old, new):
             now[:] = a * then + b * late
 

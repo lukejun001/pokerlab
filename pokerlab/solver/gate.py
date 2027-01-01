@@ -11,6 +11,9 @@ solution, where we had to answer all of its choices together. So we play well ag
 find nothing. This is the gadget of CFR-D and DeepStack (Burch et al. 2014) with the expected range kept in the game.
 
 When an unusual bet makes us solve a river again from the middle, ``worth`` comes from the river solution before.
+
+``turn_gate`` does the same when the turn card falls. It needs a flop solution that played this very card out
+(``solver.deepflop`` with all 49 of them).
 """
 
 from __future__ import annotations
@@ -20,9 +23,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from pokerlab.solver.deepflop import DeepFlopSolver
 from pokerlab.solver.lookahead import LookaheadSolver
 from pokerlab.solver.postflop import ComboPayoffs, SpotSolution
-from pokerlab.solver.street import DECISION, StreetSolver
+from pokerlab.solver.street import DECISION, StreetSolver, build_street
 
 
 @dataclass
@@ -37,14 +41,14 @@ class Gate:
     worth: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 
 
-class GatedSolver(StreetSolver):
+class _AtGate:
     """``ranges`` stay the expected ones; only the solve itself also meets the hands that come through the gate."""
 
-    def __init__(self, tree, ranges, payoffs, player: int, extra: np.ndarray, worth: np.ndarray) -> None:
-        super().__init__(tree, ranges, payoffs)
+    def let_in(self, player: int, extra: np.ndarray, worth: np.ndarray):
         self.player, self.extra, self.worth = player, extra, worth
         self.come = np.ones_like(extra)  # how often each hand comes along
         self._gain, self._loss = np.zeros_like(extra), np.zeros_like(extra)
+        return self
 
     def _traverse(self, p: int) -> None:
         expected, q = self.ranges, self.player
@@ -61,6 +65,80 @@ class GatedSolver(StreetSolver):
             self._loss = np.maximum(discount * self._loss + self.worth - now, 0.0)
             total = self._gain + self._loss
             self.come = np.where(total > 0, self._gain / np.where(total > 0, total, 1.0), 1.0)
+
+
+class GatedSolver(_AtGate, StreetSolver):
+    """A street with a gate, for the river."""
+
+    def __init__(self, tree, ranges, payoffs, player: int, extra: np.ndarray, worth: np.ndarray) -> None:
+        super().__init__(tree, ranges, payoffs)
+        self.let_in(player, extra, worth)
+
+
+class GatedTurn(_AtGate, LookaheadSolver):
+    """A turn with the river played out, and a gate (``let_in``)."""
+
+
+def _all_hands(strategy: np.ndarray, hands: np.ndarray, reach: np.ndarray, count: int) -> np.ndarray:
+    """A strategy for every combo; hands the solution left out play like the average one."""
+    usual = (strategy @ reach) / max(reach.sum(), 1e-12)
+    out = np.repeat(usual[:, None], count, axis=1)
+    out[:, hands] = strategy
+    return out
+
+
+def turn_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, card: int) -> Gate | None:
+    """The gate for ``player`` where ``card`` falls after leaf ``node`` of a flop solution (None if it did not play this card out).
+
+    ``extra`` as in ``river_gate``. ``worth`` is the most a hand could win on this card against our play in the flop solution; what
+    its few river cards get wrong about a hand that is checked down is put right (``lookahead.check_down``)."""
+    solver, hero = spot.solver, 1 - player
+    if not isinstance(solver, DeepFlopSolver) or node not in solver.leaves or card not in solver.turns:
+        return None
+    turn, line = solver.after[solver.turns.index(card)], solver.leaves.index(node)
+    tree, stacks, hands = turn.trees[line], turn.stacks[line], spot.combos[hero]
+    reach = solver.average_reach(hero)[node] * turn.alive[hero]
+    root, count = turn.flat.roots[line], len(extra)
+
+    def average(sums: np.ndarray) -> np.ndarray:
+        sums = sums.astype(np.float64)
+        total = sums.sum(axis=0)
+        return np.where(total > 0, sums / np.where(total > 0, total, 1.0), 1.0 / len(sums))
+
+    play = {}  # node of the turn tree -> (actions, combos)
+    for i, n in enumerate(tree.nodes):
+        if n.kind == DECISION and n.player == hero:
+            row = turn.flat.row[root + i]
+            play[i] = _all_hands(average(turn.sums[hero][row:row + len(n.actions)]), hands, reach, count)
+    first = {int(o): j for j, o in enumerate(turn.open)}  # node of all the turn trees -> its river tree
+    later = {}  # (leaf of the turn tree, which river card, node of its river tree) -> (actions, combos)
+    for i, n in enumerate(tree.nodes):
+        if root + i not in first:
+            continue
+        start = turn.sub.roots[first[root + i]]
+        river = build_street(tree.pot + sum(n.bets), (0.0, 0.0), tuple(stacks[q] - n.bets[q] for q in (0, 1)), 0,
+                             turn.river_sizing, tree.big_blind, rake=tree.rake)
+        for m, after in enumerate(river.nodes):
+            if after.kind != DECISION or after.player != hero:
+                continue
+            row = turn.sub.row[start + m]
+            for k, left in enumerate(turn.river.count[hero]):
+                live = turn.river.live[hero][k, :left]
+                later[i, k, m] = _all_hands(average(turn.sub_sums[hero][k, row:row + len(after.actions), :left]), hands[live],
+                                            reach[live], count)
+
+    def worth(ours: np.ndarray, weights: np.ndarray, theirs: np.ndarray) -> np.ndarray:
+        combos, ones = (ours, theirs) if player == 1 else (theirs, ours), np.ones(len(theirs))
+        fixed = LookaheadSolver(tree, (weights, ones) if player == 1 else (ones, weights), ComboPayoffs(*combos, turn.board, 48),
+                                combos, turn.board, stacks, turn.river_sizing, len(turn.river.count[0]), even=True)
+        for i, s in play.items():
+            fixed.strategy_sum[i][:] = s[:, ours]
+        for (i, k, m), s in later.items():
+            row, left = fixed.sub.row[fixed.sub.roots[fixed.leaves.index(i)] + m], fixed.river.count[hero][k]
+            fixed._sub_sums[hero][k, row:row + len(s), :left] = s[:, ours[fixed.river.live[hero][k, :left]]]
+        return fixed._values(0, player, weights, True)
+
+    return Gate(player, extra, worth)
 
 
 def river_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, card: int | None = None) -> Gate | None:
@@ -81,9 +159,7 @@ def river_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, ca
     reach = solver.average_reach(hero)[node]
     play = {}
     for i, strategy in known.items():
-        usual = (strategy @ reach) / max(reach.sum(), 1e-12)  # for hands the solution left out
-        play[i] = np.repeat(usual[:, None], len(extra), axis=1)
-        play[i][:, hands] = strategy
+        play[i] = _all_hands(strategy, hands, reach, len(extra))
 
     def worth(ours: np.ndarray, weights: np.ndarray, theirs: np.ndarray) -> np.ndarray:
         combos, ones = (ours, theirs) if player == 1 else (theirs, ours), np.ones(len(theirs))

@@ -24,7 +24,7 @@ import numpy as np
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver import cores
-from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, river_sample
+from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, check_down, river_sample
 from pokerlab.solver.postflop import ComboPayoffs
 from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
@@ -60,7 +60,9 @@ class _Turn:
     dozens of small trees, starting each compiled call used to cost as much as the solving."""
 
     def __init__(self, card: int, trees: list[StreetTree], stacks: list[tuple[float, float]],
-                 combos: tuple[np.ndarray, np.ndarray], board: tuple[int, ...], rivers: int, river_sizing: Sizing) -> None:
+                 combos: tuple[np.ndarray, np.ndarray], board: tuple[int, ...], rivers: int, river_sizing: Sizing,
+                 even: bool = False) -> None:
+        self.board, self.trees, self.stacks, self.combos, self.river_sizing = board, trees, stacks, combos, river_sizing
         self.alive = tuple(((_C1[c] != card) & (_C2[c] != card)).astype(DTYPE) for c in combos)
         self.payoffs = ComboPayoffs(combos[0], combos[1], board, 48)
         self.flat = f = FlatTree(trees)
@@ -78,6 +80,7 @@ class _Turn:
         after = [build_street(f.pots[i], (0.0, 0.0), tuple(nodes[i][1][q] - f.bets[i, q] for q in (0, 1)), 0,
                               river_sizing, trees[0].big_blind, rake=trees[0].rake) for i in self.open]
         self.river = RiverCards(combos, board, river_sample(board, rivers))
+        self.adjust = check_down(self.river, self.payoffs) if even else None
         self.sub = sub = FlatTree(after) if after else None
         hands = [len(c) for c in combos]
         self.regrets = tuple(np.zeros((f.rows[p], hands[p]), DTYPE) for p in (0, 1))
@@ -110,6 +113,8 @@ class _Turn:
                 weight, discount, r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
                 r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p[self.open], reach_o[self.open],
                 self.sub_regrets[p], self.sub_regrets[o], self.sub_sums[p], self.sub_sums[o]) * r.weight[p]).T
+            if self.adjust:
+                out[:, last:] += (self.adjust[p] @ reach[:, last:]) * f.won[self.open].astype(DTYPE)
         values[self.ends] = out.T
         ck.backward(*f.links, p, self.sigma[p], values, self.regrets[p], self.sums[p], reach_p, DTYPE(weight),
                     DTYPE(discount), mode)
@@ -121,7 +126,7 @@ class DeepFlopSolver(BulkSolver):
 
     def __init__(self, tree: StreetTree, ranges, payoffs, combos: tuple[np.ndarray, np.ndarray],
                  board: tuple[int, ...], stacks: tuple[float, float], turns: int = TURNS, rivers: int = RIVERS,
-                 turn_sizing: Sizing = TURN_SIZING, river_sizing: Sizing = RIVER_SIZING) -> None:
+                 turn_sizing: Sizing = TURN_SIZING, river_sizing: Sizing = RIVER_SIZING, even: bool = False) -> None:
         super().__init__(tree, ranges, payoffs)
         if len(board) != 3:
             raise ValueError("deep flop solving needs a flop")
@@ -132,7 +137,7 @@ class DeepFlopSolver(BulkSolver):
         trees = [build_street(tree.pot + sum(tree.nodes[i].bets), (0.0, 0.0), left, 0, turn_sizing, tree.big_blind,
                               rake=tree.rake)
                  for i, left in zip(self.leaves, behind)]
-        self.after = [_Turn(c, trees, behind, combos, (*board, c), rivers, river_sizing) for c in self.turns
+        self.after = [_Turn(c, trees, behind, combos, (*board, c), rivers, river_sizing, even) for c in self.turns
                       ] if trees else []
         self.weight = [47.0 / (45.0 * np.maximum(sum(t.alive[p] for t in self.after), 1.0)) for p in (0, 1)]
 

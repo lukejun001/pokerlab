@@ -107,6 +107,23 @@ def test_thorough_turns_expect_the_whole_river_menu(spec, seats, monkeypatch):
         assert asked[4] == ((300, Sizing()) if thorough else (100, None)) and asked[5] == ((1000 if thorough else 300), None)
 
 
+def test_thorough_flops_see_every_turn_card(monkeypatch):
+    from pokerlab.strategies import gto
+
+    asked, solve = [], gto.solve_spot
+
+    def quick(board, *args, iterations, deep, planned, **more):
+        if len(board) == 3:
+            asked.append((*deep, iterations, planned))
+        return solve(board, *args, iterations=3, deep=deep and (2, 1), planned=planned, **more)
+
+    monkeypatch.setattr(gto, "solve_spot", quick)
+    for spec, want in (({"thorough": True}, (49, 2, 150, True)), ({}, (16, 2, 60, False)), ({"thorough": True, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
+        asked.clear()
+        heads_up("gto", "CallingStation", 4, **{"deep_flop": [16, 2, 60], "turn_lookahead": False, "postflop_iterations": 5, **spec})
+        assert asked and set(asked) == {want}
+
+
 def test_strategy_specs_carry_parameters():
     from pokerlab.strategies.base import load_strategy, parse_spec
 

@@ -151,7 +151,7 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
                min_weight: float = 1e-6, locks: dict | None = None, lookahead: bool = False,
                river_cards: int | None = None, leaf_model=None, deep: tuple[int, int] | None = None,
                keep: tuple[int, int] | None = None, others: bool = False, drop: float = 0.0,
-               gate=None, rake: Rake = NO_RAKE, river_sizing: Sizing | None = None) -> SpotSolution:
+               gate=None, rake: Rake = NO_RAKE, river_sizing: Sizing | None = None, planned: bool = False) -> SpotSolution:
     """Solve a heads-up street from the given state; player 0 is out of position.
 
     ``drop`` leaves out each range's least likely hands, as many as hold this share of its weight together. (Never cut
@@ -171,8 +171,9 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
     ``keep`` names a player and a combo that stays however unlikely it is: the hand that is really held.
     ``others``: the hands left out play like the average of their range (``SpotSolution.others``).
 
-    ``gate`` (river only, a ``solver.gate.Gate``): hands outside a player's range that may turn up all the same.
+    ``gate`` (river, or turn with ``lookahead``; a ``solver.gate.Gate``): hands outside a player's range that may turn up all the same.
     ``rake``: what the house takes from the pot at the end of the hand.
+    ``planned``: weight the iterations for a solve of exactly this length (``StreetSolver._schedule``).
     """
     live = card_mask(board)
     combos, ranges = [], [np.asarray(r, float) * live for r in ranges]
@@ -198,8 +199,14 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         from pokerlab.solver.lookahead import RIVER_SIZING, LookaheadSolver
 
         stacks = (bets[0] + behind[0], bets[1] + behind[1])
-        solver = LookaheadSolver(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks,
-                                 river_cards=river_cards, river_sizing=river_sizing or RIVER_SIZING)
+        kind = LookaheadSolver
+        if gate:
+            from pokerlab.solver.gate import GatedTurn as kind
+        solver = kind(tree, reach, payoffs, (combos[0], combos[1]), tuple(board), stacks,
+                      river_cards=river_cards, river_sizing=river_sizing or RIVER_SIZING)
+        if gate:
+            p = gate.player
+            solver.let_in(p, gate.extra[combos[p]], gate.worth(combos[1 - p], reach[1 - p], combos[p]))
     elif deep and len(board) == 3:
         from pokerlab.solver.deepflop import DeepFlopSolver
 
@@ -217,6 +224,8 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         solver = GatedSolver(tree, reach, payoffs, p, gate.extra[combos[p]], gate.worth(combos[1 - p], reach[1 - p], combos[p]))
     else:
         solver = StreetSolver(tree, reach, payoffs)
+    if planned:
+        solver.planned = iterations
     if callable(locks):  # they depend on the solution without them
         solver.iterate(iterations // 2)
         iterations -= iterations // 2

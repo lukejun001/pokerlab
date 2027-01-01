@@ -162,8 +162,8 @@ class GTOStrategy(Strategy):
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
         self.river_iterations = river_iterations  # cheap: 0.2 s, and under 0.1% of the pot from settled
-        # ``thorough``: take the time a real game leaves. Turns expect our whole river menu and turns and rivers are solved for longer, for
-        # about eight times the work on the turn and three on the river. Best with a few cores (``solver.cores``).
+        # ``thorough``: take the time a real game leaves. Flops see every turn card, turns expect our whole river menu and all are solved for
+        # longer, for about eight times the work on flop and turn and three on the river. Best with a few cores (``solver.cores``).
         self.river_menu = self.sizing if thorough else None  # None: the small one of ``solver.lookahead``
         if thorough:
             self.lookahead_iterations, self.river_iterations = max(lookahead_iterations, 300), max(river_iterations, 1000)
@@ -172,8 +172,11 @@ class GTOStrategy(Strategy):
         if flop_model and self.leaf_model is None:
             raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
         # Flops solved with the turn and river played out (solver.deepflop): (turn cards, rivers for
-        # each, iterations). Two to eight seconds of one core for a decision instead of one or two.
+        # each, iterations). Two to eight seconds of one core for a decision instead of one or two; ``thorough`` takes 7.5 times that.
         self.deep_flop = tuple(deep_flop) if deep_flop else None
+        self.long_flop = bool(thorough and deep_flop)
+        if self.long_flop:
+            self.deep_flop = tuple(max(a, b) for a, b in zip(deep_flop, (49, 2, 150)))
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
         self.measured_preflop = measured_preflop
         self.multiway_pots = multiway_pots
@@ -745,6 +748,7 @@ class GTOStrategy(Strategy):
             lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
             keep=(self.post_player[self.me], self._own) if self._own is not None else None,
             others=bool(flop or turn), gate=gate, rake=state.get("rake", NO_RAKE), river_sizing=self.river_menu if turn else None,
+            planned=bool(flop) and self.long_flop,
         )
 
     def _locks(self, to_act: int):
