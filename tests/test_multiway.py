@@ -8,6 +8,7 @@ import pytest
 
 from pokerlab.agents import create_agent
 from pokerlab.engine.game import play_hand
+from pokerlab.engine.observations import Street
 from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, build_tree
@@ -179,6 +180,22 @@ def test_rivers_after_a_turn_with_several_players_have_gates(monkeypatch):
     assert all(len(s.gates) == s.players - 1 for s in gated)
     assert all(g.extra.max() > 0 and g.worth.max() > 0 and 0 <= g.come.min() <= g.come.max() <= 1 for s in gated for g in s.gates.values())
     assert made["two"] and all(extra.max() > 0 for _, extra, _ in made["two"])
+
+
+@pytest.mark.parametrize("thorough", [False, True])
+def test_thorough_takes_longer_over_turns_and_rivers_with_three_players(monkeypatch, thorough):
+    from pokerlab.solver.ahead import RIVER_GROUPS
+    from pokerlab.strategies import multiway as play
+
+    seen, iterate = [], MultiwaySolver.iterate
+    monkeypatch.setattr(play, "LONG", {Street.TURN: (6, 15), Street.RIVER: (9, None)})
+    monkeypatch.setattr(MultiwaySolver, "iterate", lambda self, n=1: seen.append(
+        (len(self.board), self.players, n, self.groups if len(self.board) == 4 else None)) or iterate(self, n))
+    _play_multiway_pots(1, **({"multiway_thorough": True} if thorough else {}))
+    want = {(4, 3): (6, 15), (5, 3): (9, None)} if thorough else {}
+    for cards, players, rounds, groups in seen:
+        assert (rounds, groups) == want.get((cards, players), (4, RIVER_GROUPS if cards == 4 else None))
+    assert {(3, 3), (4, 3), (5, 3)} <= {s[:2] for s in seen} and any(s[1] == 4 for s in seen)
 
 
 def _play_multiway_pots(street, **more):
