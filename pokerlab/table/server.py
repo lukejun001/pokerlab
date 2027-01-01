@@ -14,6 +14,7 @@ address that leads to it, valid until the program ends.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -102,6 +103,14 @@ def handler(table: Table) -> type[BaseHTTPRequestHandler]:
         def say(self, code: int, what: dict) -> None:
             self.send(code, json.dumps(what).encode(), "application/json")
 
+        def drop(self, size: int) -> None:
+            """Take a little of what we will not read off the line: closing on it would cut the answer off as well."""
+            left = min(size, 16 * LIMIT)
+            self.connection.settimeout(1)
+            with contextlib.suppress(OSError):
+                while left > 0 and (part := self.rfile.read1(left)):
+                    left -= len(part)
+
         def do_GET(self) -> None:
             if self.path.split("?")[0] != "/":
                 return self.say(404, {"error": "There is nothing here."})
@@ -118,7 +127,8 @@ def handler(table: Table) -> type[BaseHTTPRequestHandler]:
                 size = -1
             if not 0 <= size <= LIMIT:
                 self.close_connection = True
-                return self.say(413, {"error": "That request is too large."})
+                self.say(413, {"error": "That request is too large."})
+                return self.drop(size)
             body = self.rfile.read(size)
             if not room.acquire(blocking=False):
                 return self.say(503, {"error": "Too many people are watching this table."})

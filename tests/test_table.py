@@ -2,6 +2,7 @@
 
 import json
 import random
+import socket
 import sys
 import threading
 import time
@@ -194,6 +195,19 @@ def test_nonsense_is_refused(table, web):
     assert web("/api/nothing", key=key)[0] == 400 and web("/other", key=key)[0] == 400
     assert web("/api/remove", key=key, host=table.host, seat="0")[0] == 400
     assert web("/api/state", key=key, token=["x"], since="y")[0] == 200
+
+
+def test_who_sends_too_much_still_gets_the_answer(web):
+    host, port = web.address.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=10) as s:
+        s.sendall(b"POST /api/state HTTP/1.1\r\nHost: x\r\nContent-Length: 50000\r\n\r\n")
+        time.sleep(0.3)  # it has already refused; if it has hung up as well, sending the rest cuts us off from the answer
+        s.sendall(b"x" * 50000)
+        time.sleep(0.1)
+        got = b""
+        while part := s.recv(4096):
+            got += part
+    assert got.startswith(b"HTTP/1.1 413") and got.endswith(b"}")
 
 
 def test_a_link_for_friends_comes_from_the_tunnel(table, tmp_path, monkeypatch):
