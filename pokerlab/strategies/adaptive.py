@@ -40,15 +40,25 @@ from pokerlab.agents.preflop import hand_class
 from pokerlab.engine.observations import Street
 from pokerlab.solver.postflop import SpotSolution
 from pokerlab.solver.preflop import CLASSES
+from pokerlab.solver.reads import Read
 from pokerlab.solver.ranges import COMBOS, _strengths, card_mask, expand_classes
 from pokerlab.solver.safe import against_balanced, before_leaning, lean, twin
 from pokerlab.solver.street import DECISION
-from pokerlab.strategies.exploit import ExploitStrategy, belief
+from pokerlab.strategies.exploit import GRID, ExploitStrategy, belief
 from pokerlab.strategies.gto import GTOStrategy
 
 RAISING = ("bet", "raise", "allin")
 PLAYED = 0.1  # an action the solution plays at least this often has a value to go by
 LEFTOVER = 0.05  # one it plays at most this often can go without unbalancing the rest
+# How often balanced players fold and raise before the flop, by number of players: with nobody in yet (from middle and late seats), against
+# the first raise, and with their own raise raised again. The stored strategy at 100bb, 36,000 hands. The small blind is left out: how often it limps
+# is a matter of taste.
+BEFORE_FLOP = {
+    6: {"middle": (0.79, 0.12), "late": (0.63, 0.29), "open": (0.77, 0.075), "3bet": (0.53, 0.15)},
+    5: {"middle": (0.77, 0.14), "late": (0.63, 0.29), "open": (0.73, 0.085), "3bet": (0.57, 0.13)},
+    4: {"middle": (0.77, 0.14), "late": (0.63, 0.29), "open": (0.69, 0.09), "3bet": (0.59, 0.10)},
+    3: {"middle": (0.77, 0.14), "late": (0.55, 0.38), "open": (0.61, 0.10), "3bet": (0.59, 0.11)},
+}
 AMONG = 0.3  # how far balanced players are from the normal rates (log odds): our own GTO play and Slumbot, 14,500 hands heads-up
 
 
@@ -196,13 +206,14 @@ class AdaptiveStrategy(ExploitStrategy):
     among = AMONG
 
     def __init__(self, seed: int | str = 0, risk: float = 0.02, preflop_risk: float = 0.02, convinced: float = 0.2,
-                 slack: float = 0.01, max_lock: float = 0.9, style: str | None = None, **params) -> None:
+                 slack: float = 0.01, max_lock: float = 0.9, style: str | None = None, table_reads: bool = False, **params) -> None:
         super().__init__(seed, max_lock=max_lock, **params)
         self.risk, self.preflop_risk, self.convinced, self.slack = risk, preflop_risk, convinced, slack
         self.style = human_style(style, seed) if style else None
         if self._table_options:
             self._table_options["exploit"] = "adaptive"
             self._table_options["style"] = style
+            self._table_options["reads"] = table_reads  # reads before the flop with three to six players
             self._table_options["solver"].update(risk=risk, preflop_risk=preflop_risk, convinced=convinced, slack=slack, style=style)
 
     # --- leaning on a read ---------------------------------------------------------
@@ -279,6 +290,22 @@ class AdaptiveStrategy(ExploitStrategy):
         self._note_trust("preflop_leaned", *lean(safe.solver, me, found, 400, self.preflop_risk * base.big_blind, most=self.max_lock))
         safe.unread = base
         return safe
+
+    def preflop_read(self, seat: int, players: int) -> Read | None:
+        """How far from balanced this player plays before the flop at a table of three to six, if its record says so."""
+        p, normal = self.model.players.get(f"seat{seat}"), BEFORE_FLOP.get(players)
+        if p is None or normal is None:
+            return None
+        folds = [(p.rfi_opportunities[b] - p.rfi[b] - p.open_limps[b], p.rfi_opportunities[b], normal[b][0]) for b in ("middle", "late")]
+        raises = [(p.rfi[b], p.rfi_opportunities[b], normal[b][1]) for b in ("middle", "late")]
+        n = p.threebet_opportunities
+        folds += [(n - p.threebets - p.cold_calls - p.bb_calls, n, normal["open"][0]), (p.vs_3bet_folds, p.vs_3bet, normal["3bet"][0])]
+        raises += [(p.threebets, n, normal["open"][1]), (p.vs_3bet_fourbets, p.vs_3bet, normal["3bet"][1])]
+        (tight, how_tight), (wild, how_wild) = belief(folds, self.among), belief(raises, self.among)
+        sure = max(tight, wild)
+        if sure < self.convinced:
+            return None
+        return Read(-round(4 * float(how_tight @ GRID)) / 4, round(4 * float(how_wild @ GRID)) / 4, round(sure, 1))  # in steps: solved hands can be used again
 
     # --- fundamentals and style ------------------------------------------------------
 
