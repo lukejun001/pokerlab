@@ -78,6 +78,20 @@ def test_a_read_moves_the_play_we_have_and_does_not_replace_it():
     assert np.array_equal(answer(STEAL, ANY, {}, 0.1, usual=tight).plan.strategy, model.strategy)  # no read: the caller plays its own
 
 
+def test_a_read_can_differ_by_the_kind_of_spot():
+    solver = ReadSolver(REPLY, ANY)
+    solver.iterate(200)
+    base = solver.strategy()
+    timid = moved(solver, base, CO, Read((0.0, 0.0, -1.5), 0.0))  # folds more, but only once its own raise is raised
+    first, last = 0, solver.path[-1]  # the opener's two decisions
+    assert solver.player[first] == solver.player[last] == CO
+    rate = lambda sigma, node: COMBOS @ (sigma[solver.row[node] + solver.nodes[node].actions.index("fold")] * solver.reach_of(sigma, CO)[node]) / (COMBOS @ solver.reach_of(sigma, CO)[node])
+    assert abs(rate(timid, first) - rate(base, first)) < 0.01 and rate(timid, last) > rate(base, last) + 0.2
+    assert not Read(0.0, 0.0) and Read((0.0, 0.0, 0.5), 0.0) and Read(0.0, 0.25)
+    evenly, thrice = (moved(solver, base, CO, Read(x, y)) for x, y in ((0.5, 0.75), ((0.5,) * 3, (0.75,) * 3)))
+    assert np.array_equal(evenly, thrice)
+
+
 def record(hands=400, players=6, loose=0.0, wild=0.0):
     """A player's record in which everything happens as often as for balanced ones, moved by these distances."""
     p, move = PlayerProfile("seat1", hands=hands), lambda x, d: 1 / (1 + np.exp(-(np.log(x / (1 - x)) + d)))
@@ -98,11 +112,22 @@ def test_reads_need_a_record_that_is_not_balanced():
     assert player.preflop_read(1, 6) is None
     player.model.players["seat1"] = record(wild=1.2, loose=1.0)
     read = player.preflop_read(1, 6)
-    assert read.wild > 0.7 and read.loose > 0.5 and read.sure > 0.8
+    assert min(read.wild) > 0.5 and min(read.loose) > 0.5 and read.sure > 0.8
     player.model.players["seat1"] = record(wild=-1.2, loose=-1.2)
     read = player.preflop_read(1, 6)
-    assert read.wild < -0.5 and read.loose < -0.5
+    assert max(read.wild) < -0.5 and max(read.loose) < -0.5
     assert player.preflop_read(1, 2) is None  # heads-up has its own
+
+
+def test_what_a_player_does_in_one_kind_of_spot_counts_most_there():
+    player = AdaptiveStrategy(seed=1)
+    p = player.model.players["seat1"] = record(wild=1.0, loose=1.0)
+    p.vs_3bet, p.vs_3bet_folds, p.vs_3bet_fourbets = 30, 27, 0  # opens a lot, but gives up when raised
+    loose, wild = player.preflop_read(1, 6).loose, player.preflop_read(1, 6).wild
+    assert min(loose[0], loose[1]) > 0.4 and loose[2] < -0.4
+    assert min(wild[0], wild[1]) > 0.4 and wild[2] < 0.1
+    p.vs_3bet, p.vs_3bet_folds, p.vs_3bet_fourbets = 0, 0, 0  # never seen there: like in general
+    assert min(player.preflop_read(1, 6).loose) > 0.4
 
 
 def table(strategy, others, hands=60, **more):

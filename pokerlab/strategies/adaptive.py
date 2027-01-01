@@ -44,7 +44,7 @@ from pokerlab.solver.reads import Read
 from pokerlab.solver.ranges import COMBOS, _strengths, card_mask, expand_classes
 from pokerlab.solver.safe import against_balanced, before_leaning, lean, twin
 from pokerlab.solver.street import DECISION
-from pokerlab.strategies.exploit import GRID, ExploitStrategy, belief
+from pokerlab.strategies.exploit import GRID, ExploitStrategy, belief, moved_rate
 from pokerlab.strategies.gto import GTOStrategy
 
 RAISING = ("bet", "raise", "allin")
@@ -60,6 +60,19 @@ BEFORE_FLOP = {
     3: {"middle": (0.77, 0.14), "late": (0.55, 0.38), "open": (0.61, 0.10), "3bet": (0.59, 0.11)},
 }
 AMONG = 0.3  # how far balanced players are from the normal rates (log odds): our own GTO play and Slumbot, 14,500 hands heads-up
+
+
+BETWEEN = 0.5  # how far a player is off in one kind of spot before the flop, give or take, from how far it is off in general (log odds)
+
+
+def expected(seen: list[tuple[float, float, float]], general: float) -> float:
+    """How far from normal a player is in one kind of spot, from what it did there and how far it is off in general."""
+    chances = np.log(np.exp(-0.5 * ((GRID - general) / BETWEEN) ** 2) + 1e-300)
+    for count, n, normal in seen:
+        rate = np.clip(moved_rate(normal, GRID), 1e-6, 1 - 1e-6)
+        chances += count * np.log(rate) + (n - count) * np.log(1 - rate)
+    chances = np.exp(chances - chances.max())
+    return float(chances @ GRID / chances.sum())
 
 
 def pointless(spot: SpotSolution, at: int, combo: int, least: float = 0.02) -> list[str]:
@@ -292,7 +305,10 @@ class AdaptiveStrategy(ExploitStrategy):
         return safe
 
     def preflop_read(self, seat: int, players: int) -> Read | None:
-        """How far from balanced this player plays before the flop at a table of three to six, if its record says so."""
+        """How far from balanced this player plays before the flop at a table of three to six, if its record says so.
+
+        Its whole record decides whether it is balanced, and how far it is off in general. What it does in one kind of spot
+        (``reads.SPOTS``) is expected to be about as far off, give or take ``BETWEEN``, until enough of it has been seen."""
         p, normal = self.model.players.get(f"seat{seat}"), BEFORE_FLOP.get(players)
         if p is None or normal is None:
             return None
@@ -305,7 +321,10 @@ class AdaptiveStrategy(ExploitStrategy):
         sure = max(tight, wild)
         if sure < self.convinced:
             return None
-        return Read(-round(4 * float(how_tight @ GRID)) / 4, round(4 * float(how_wild @ GRID)) / 4, round(sure, 1))  # in steps: solved hands can be used again
+        spots = ((0, 1), (2,), (3,))  # the rows of ``folds`` and ``raises``
+        loose, wild = (tuple(round(4 * expected([rows[k] for k in spot], float(chances @ GRID))) / 4 for spot in spots)  # in steps: solved hands can be used again
+                       for rows, chances in ((folds, how_tight), (raises, how_wild)))
+        return Read(tuple(-x for x in loose), wild, round(sure, 1))
 
     # --- fundamentals and style ------------------------------------------------------
 

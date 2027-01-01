@@ -28,16 +28,23 @@ from numba import njit
 from pokerlab.solver.resolve import Hand, LineSolver, Plan
 from pokerlab.solver.ring import K, N, _match, _push
 
+SPOTS = ("nobody has raised", "somebody else has raised", "it has raised itself")  # when a player decides
 TRUST = (0.9, 0.45, 0.2, 0.08)  # tried in turn, until one keeps to the limit by itself
 
 
 @dataclass(frozen=True)
 class Read:
-    """How far a player is from balanced play, in log odds, before the flop."""
+    """How far a player is from balanced play, in log odds, before the flop: one number, or one for each of ``SPOTS``."""
 
-    loose: float  # how much less often it folds
-    wild: float  # how much more often it raises
+    loose: float | tuple[float, float, float]  # how much less often it folds
+    wild: float | tuple[float, float, float]  # how much more often it raises
     sure: float = 1.0  # 0 to 1
+
+    def at(self, spot: int) -> tuple[float, float]:
+        return tuple(x[spot] if isinstance(x, tuple) else x for x in (self.loose, self.wild))
+
+    def __bool__(self) -> bool:
+        return any(any(self.at(spot)) for spot in range(len(SPOTS)))
 
 
 @njit(cache=True, fastmath=True)
@@ -161,18 +168,19 @@ def moved(solver: ReadSolver, sigma: np.ndarray, p: int, read: Read) -> np.ndarr
     in the balanced order."""
     out, prior = sigma.copy(), solver.prior / solver.prior.sum()
     normal, reach = solver.reach_of(sigma, p), np.ones((len(solver.nodes), K))
-    reach[0] = solver.ranges[p]
+    reach[0], raised = solver.ranges[p], np.zeros(len(solver.nodes), bool)
     for i, n in enumerate(solver.nodes):
         if n.player == p:
+            loose, wild = read.at(2 if raised[i] else min(n.raises, 1))
             rows = np.arange(solver.row[i], solver.row[i] + solver.n_act[i])
             up = np.array([a in ("raise", "allin") for a in n.actions])
             fold = np.array([a == "fold" for a in n.actions])
             was = sigma[rows] @ (prior * normal[i]) / max(float((prior * normal[i]).sum()), 1e-12)
             wants = {}
             if up.any() and not up.all():
-                wants["up"] = (up, _shift(was[up].sum(), read.wild))
+                wants["up"] = (up, _shift(was[up].sum(), wild))
             if fold.any() and (~up & ~fold).any():
-                wants["fold"] = (fold, _shift(was[fold].sum(), -read.loose))
+                wants["fold"] = (fold, _shift(was[fold].sum(), -loose))
             total = sum(w for _, w in wants.values())
             weights = prior * reach[i]
             if wants and weights.sum() > 1e-12:
@@ -189,6 +197,7 @@ def moved(solver: ReadSolver, sigma: np.ndarray, p: int, read: Read) -> np.ndarr
                 out[rows] = x
         for a, c in enumerate(n.children):
             reach[c] = reach[i] * out[solver.row[i] + a] if n.player == p else reach[i]
+            raised[c] = raised[i] or n.player == p and n.actions[a] in ("raise", "allin")
     return out
 
 
