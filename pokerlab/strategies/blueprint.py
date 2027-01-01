@@ -397,7 +397,7 @@ class BlueprintStrategy(Strategy):
         self.stats["preflop reads, risk (bb)"] += got.risk
         if self.own is None:
             self.own = played if played is not None else got.plan.ranges[line.place[obs.seat]]
-        return self._planned_action(obs, got.plan)
+        return self._planned_action(obs, got.plan, rarest=0.0)  # as it is: the limit was checked for exactly this play
 
     def _remember(self, column: np.ndarray) -> None:
         """What we did with each class of hands now, once this hand is not played as stored any more."""
@@ -435,12 +435,12 @@ class BlueprintStrategy(Strategy):
         total = sum(out.values())
         return {a: p / total for a, p in out.items()}
 
-    def _planned_action(self, obs: Observation, plan: Plan) -> Action | None:
+    def _planned_action(self, obs: Observation, plan: Plan, rarest: float | None = None) -> Action | None:
         if not plan.actions:
             return None
         self.stats["resolved preflop"] += 1
         probs = plan.strategy[:, board_buckets(())[combo_index(obs.hole_cards)]]
-        probs = np.where(probs < self.min_probability, 0, probs)
+        probs = np.where(probs < (self.min_probability if rarest is None else rarest), 0, probs)
         k = self.rng.choices(range(len(probs)), weights=probs.tolist())[0]
         self._remember(plan.strategy[k])
 
