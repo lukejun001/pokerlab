@@ -566,6 +566,11 @@ strategy:
 | gto with measured per-class preflop (current default) vs LBR | +15 +/- 84 | 1,200 |
 | the same vs LBR-call | -8 +/- 98 | 1,200 |
 | gto with 3 solver iterations vs LBR (sanity check) | **-201 +/- 188** | 400 |
+| gto of 31 December 2026 vs LBR | **+68 +/- 51** | 3,000 |
+| the same vs LBR-deep | **+57 +/- 47** | 3,000 |
+
+The last two rows are the exam of the finished solves, with the rule fixed first (`experiments/exam-lbr.json` on the branch
+`runs/mac-3`): a hole only if the attacker wins by more than two standard errors. It lost, by more than that.
 
 LBR finds no profitable exploit of the GTO strategy: its winnings are
 statistically zero, also when it enters every pot preflop so that the
