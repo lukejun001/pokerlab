@@ -13,7 +13,7 @@ find nothing. This is the gadget of CFR-D and DeepStack (Burch et al. 2014) with
 When an unusual bet makes us solve a river again from the middle, ``worth`` comes from the river solution before.
 
 ``turn_gate`` does the same when the turn card falls. It needs a flop solution that played this very card out
-(``solver.deepflop`` with all 49 of them).
+(``solver.deepflop`` with all 49 of them). Or, after an unusual bet, the turn solution before.
 """
 
 from __future__ import annotations
@@ -87,12 +87,15 @@ def _all_hands(strategy: np.ndarray, hands: np.ndarray, reach: np.ndarray, count
     return out
 
 
-def turn_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, card: int) -> Gate | None:
-    """The gate for ``player`` where ``card`` falls after leaf ``node`` of a flop solution (None if it did not play this card out).
+def turn_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, card: int | None = None, even: bool = True) -> Gate | None:
+    """The gate for ``player`` where ``card`` falls after leaf ``node`` of a flop solution (None if it did not play this card out), or
+    without ``card`` at ``node`` of a turn solution (None if that one did not play the river out).
 
-    ``extra`` as in ``river_gate``. ``worth`` is the most a hand could win on this card against our play in the flop solution; what
-    its few river cards get wrong about a hand that is checked down is put right (``lookahead.check_down``)."""
+    ``extra`` as in ``river_gate``. ``worth`` is the most a hand could win on this card against our play in the flop solution; with
+    ``even`` what its few river cards get wrong about a hand that is checked down is put right (``lookahead.check_down``)."""
     solver, hero = spot.solver, 1 - player
+    if card is None:
+        return _same_turn(spot, node, player, extra) if isinstance(solver, LookaheadSolver) else None
     if not isinstance(solver, DeepFlopSolver) or node not in solver.leaves or card not in solver.turns:
         return None
     turn, line = solver.after[solver.turns.index(card)], solver.leaves.index(node)
@@ -130,13 +133,44 @@ def turn_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, car
     def worth(ours: np.ndarray, weights: np.ndarray, theirs: np.ndarray) -> np.ndarray:
         combos, ones = (ours, theirs) if player == 1 else (theirs, ours), np.ones(len(theirs))
         fixed = LookaheadSolver(tree, (weights, ones) if player == 1 else (ones, weights), ComboPayoffs(*combos, turn.board, 48),
-                                combos, turn.board, stacks, turn.river_sizing, len(turn.river.count[0]), even=True)
+                                combos, turn.board, stacks, turn.river_sizing, len(turn.river.count[0]), even=even)
         for i, s in play.items():
             fixed.strategy_sum[i][:] = s[:, ours]
         for (i, k, m), s in later.items():
             row, left = fixed.sub.row[fixed.sub.roots[fixed.leaves.index(i)] + m], fixed.river.count[hero][k]
             fixed._sub_sums[hero][k, row:row + len(s), :left] = s[:, ours[fixed.river.live[hero][k, :left]]]
         return fixed._values(0, player, weights, True)
+
+    return Gate(player, extra, worth)
+
+
+def _same_turn(spot: SpotSolution, node: int, player: int, extra: np.ndarray) -> Gate:
+    """The gate at ``node`` of a turn solution, when the rest of the turn is solved again."""
+    solver, hero, hands = spot.solver, 1 - player, spot.combos[1 - player]
+    reach = solver.average_reach(hero)[node]
+
+    def worth(ours: np.ndarray, weights: np.ndarray, theirs: np.ndarray) -> np.ndarray:
+        combos, ones = (ours, theirs) if player == 1 else (theirs, ours), np.ones(len(theirs))
+        fixed = LookaheadSolver(spot.tree, (weights, ones) if player == 1 else (ones, weights), ComboPayoffs(*combos, spot.board, 48),
+                                combos, spot.board, spot.stacks, solver.river_sizing, len(solver.cards))
+        at = np.full(len(extra), -1)  # where each of our hands is in the solution; the others play like the average one
+        at[hands] = np.arange(len(hands))
+
+        def play(strategy: np.ndarray, known: np.ndarray, asked: np.ndarray) -> np.ndarray:
+            usual = (strategy[:, known] @ reach[known]) / max(reach[known].sum(), 1e-12)
+            return np.where(at[asked] >= 0, strategy[:, at[asked]], usual[:, None])
+
+        for i, n in enumerate(spot.tree.nodes):
+            if n.kind == DECISION and n.player == hero:
+                fixed.strategy_sum[i][:] = play(solver.average_strategy(i), np.arange(len(hands)), ours)
+        for j, leaf in enumerate(solver.leaves):
+            for k, card in enumerate(solver.cards):
+                known = solver.river.live[hero][k, :solver.river.count[hero][k]]
+                live = fixed.river.live[hero][k, :fixed.river.count[hero][k]]
+                for m, strategy in solver.river_strategy(leaf, int(card), hero).items():
+                    row = fixed.sub.row[fixed.sub.roots[j] + m]
+                    fixed._sub_sums[hero][k, row:row + len(strategy), :len(live)] = play(strategy, known, ours[live])
+        return fixed._values(node, player, weights, True)
 
     return Gate(player, extra, worth)
 

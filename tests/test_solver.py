@@ -679,6 +679,26 @@ def test_hands_that_should_not_be_there_find_less_on_the_turn():
     assert found["gated"] < 0.6 * found["trusting"]
 
 
+def test_the_gate_in_the_middle_of_a_turn_pays_what_the_turn_solution_did():
+    from pokerlab.solver.gate import turn_gate
+
+    board = tuple(parse_cards("Kd8h4c2s"))
+    ranges = tuple(np.where(np.random.default_rng(s).random(NUM_COMBOS) < 0.1, 1.0, 0.0) * card_mask(board) for s in (1, 2))
+    args = (1000.0, (0.0, 0.0), (4000.0, 4000.0), 0, Sizing(), 100.0)
+    turn = solve_spot(board, ranges, *args, iterations=30, lookahead=True, river_cards=5, river_sizing=Sizing(bets=(0.5, 1.0)))
+    solver, checked = turn.solver, turn.tree.child(0, "check")
+    for player, node in ((0, checked), (1, 0), (1, checked), (0, turn.tree.nodes[0].children[-1])):
+        reach = solver.average_reach(1 - player)[node]
+        paid = turn_gate(turn, node, player, ranges[player]).worth(turn.combos[1 - player], reach, turn.combos[player])
+        assert np.allclose(paid, solver._values(node, player, reach, True), rtol=1e-3, atol=0.5)
+    # A hand of ours that the solution left out plays like the average one: it must not break anything.
+    more = np.flatnonzero(card_mask(board))
+    paid = turn_gate(turn, checked, 1, ranges[1]).worth(more, np.ones(len(more)), turn.combos[1])
+    assert np.isfinite(paid).all()
+    flat = solve_spot(board, ranges, *args, iterations=5)
+    assert turn_gate(flat, 0, 1, ranges[1]) is None  # it did not play the river out
+
+
 def test_a_gate_nobody_or_everybody_takes():
     from pokerlab.solver.gate import Gate
 
