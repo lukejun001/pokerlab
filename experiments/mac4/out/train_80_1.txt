@@ -1,0 +1,5 @@
+343,015 nodes, 28,044,896 entries, set up in 11s
+0 min, 2M deals, UTG fold/limp/raise [79.5 12.1  8.4]
+17 min, 22M deals, UTG fold/limp/raise [78.  13.2  8.8]
+35 min, 42M deals, UTG fold/limp/raise [78.8 12.   9.2]
+saved external/training/blueprint_80.npz after 54M deals
