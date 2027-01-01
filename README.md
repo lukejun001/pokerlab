@@ -1055,8 +1055,8 @@ played, with the gate, in percent of the pot (one standard error, 12 river cards
 
 Better by 0.86 +/- 0.16 on the new spots, and on every one of the 36. The yardstick itself is 0.15 away from settled, so not
 much of the 0.49 is left to find this way. With all 48 river cards, as at the table, a solve takes about four times as long as
-in this test, so this is for play with a few cores (`solver/cores.py`; `table` and `pokerth` use up to four), not for simulations. The flop
-is not part of it yet.
+in this test, so this is for play with a few cores (`solver/cores.py`; `table` and `pokerth` use up to four), not for simulations. Its flops
+come further down.
 
 Pots with three or four players are solved by another solver (`solver/ahead.py`), which expected no raise on the
 next street either. No exact yardstick exists for three players, so it played the turn heads-up, with the bot's
@@ -1092,6 +1092,19 @@ to choose and 22 new ones to confirm (ranges from the 200bb preflop solution, st
 Better by 0.77 +/- 0.13 on the new spots, more than the two standard errors asked for beforehand. Two spots in each set were left
 out because the yardstick itself had not settled there; all four point the same way. Unlike on the turn, it is the all-in that matters
 here and not the river raise: the turn is the next street, and a shove is what punishes a loose flop bet or call most.
+
+**Thinking longer on the flop.** The default looks at 16 of the 49 turn cards, with two rivers each, for 60 rounds. `thorough=true` looks at
+all 49 for 150 rounds, and later rounds count more. The same question and yardstick, on new spots again (`results/final_gto`, rule fixed first):
+
+| flop solve | 12 spots to choose | 16 new ones to confirm | time |
+|---|---|---|---|
+| 16 turn cards, 60 rounds (the default) | 1.94 +/- 0.28 | 1.62 +/- 0.18 | 1 |
+| 32 turn cards, 150 rounds | 1.07 +/- 0.18 | | 5.0 |
+| **49 turn cards, 150 rounds (`thorough=true`)** | 0.97 +/- 0.18 | **0.91 +/- 0.14** | 7.5 |
+| that, with the whole betting menu on turn and river | 0.85 +/- 0.16 | | 20 |
+
+Better by 0.71 +/- 0.10 on the new spots, and on every one of the 28. A solve took about 40 seconds of one core instead of 5. This is the flop
+play alone: the step to the turn, next, and the turn and river play come on top of it.
 
 The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
