@@ -886,6 +886,11 @@ The six-player row was then settled by one match fixed before its first hand: th
 9,000 hands against five copies of the blueprint (`experiments/six-handed.json`). It won
 **+16.5 +/- 11.6 bb/100** (95% interval, luck-adjusted); the older hands are not added in.
 
+The smaller tables were settled the same way, 6,000 hands each with that version on new deals, the
+rule fixed first: three players +9.5 +/- 15.6, four +10.7 +/- 13.5, five **+22.1 +/- 15.3**, and
+**+14.1 +/- 8.6 bb/100** on average of the three. So solving at the table holds up below six players.
+With three or four players alone the lead is within the noise.
+
 With six players and other stacks (3,600 hands each, played to see whether solving live does
 harm there): +2.2 +/- 11.5 at 45bb and +29.5 +/- 40.3 at 200bb. No sign of harm, and no proof
 of a gain. Both are from before the change in "Answering bets".
