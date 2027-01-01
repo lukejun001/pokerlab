@@ -252,8 +252,8 @@ class AdaptiveStrategy(ExploitStrategy):
         self.read_range = None if np.array_equal(self.ranges[k], solved) else self.ranges[k]
         self.ranges[k] = solved
 
-    def take_over(self, obs, ranges) -> None:
-        super().take_over(obs, ranges)
+    def take_over(self, obs, ranges, gate=None) -> None:
+        super().take_over(obs, ranges, gate)
         self.read_range = None
 
     def _enter_street(self, street, board) -> None:

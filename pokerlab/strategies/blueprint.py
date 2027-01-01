@@ -265,7 +265,8 @@ class BlueprintStrategy(Strategy):
     def __init__(self, seed: int | str = 0, path: str | Path | None = None, min_probability: float = 0.04,
                  postflop: bool = True, search: bool = False, exploit: bool | str = False,
                  solver: dict | None = None, resolve: bool = True, multiway: int = 0,
-                 multiway_ahead: bool = True, count_rake: bool = True, style: str | None = None, reads: bool = False) -> None:
+                 multiway_ahead: bool = True, count_rake: bool = True, style: str | None = None, reads: bool = False,
+                 multiway_gate: float = 0.0) -> None:
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
@@ -277,7 +278,7 @@ class BlueprintStrategy(Strategy):
         self.resolve = resolve  # solve preflop raises of unusual sizes at the table (``solver.resolve``)
         self.multiway = multiway
         self.count_rake = count_rake  # as in ``GTOStrategy``, for the pots ``live`` solves; also: use a blueprint trained with rake if the table takes one
-        self.live = MultiwayPlay(self, ahead=multiway_ahead) if multiway else None
+        self.live = MultiwayPlay(self, ahead=multiway_ahead, gate=multiway_gate) if multiway else None
         self.style = human_style(style, seed) if style else None  # a person's habits (``strategies.adaptive``)
         self.reads = reads and exploit == "adaptive"  # answer raises before the flop with what we know of the others (``solver.reads``)
         self.read_plans: dict[tuple, Answer] = {}

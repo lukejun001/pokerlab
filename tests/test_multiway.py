@@ -160,11 +160,33 @@ def test_strong_hands_do_not_fold():
 
 @pytest.mark.parametrize("street", [1, 3])
 def test_the_bot_solves_multiway_pots_at_the_table(street):
+    _play_multiway_pots(street)
+
+
+def test_rivers_after_a_turn_with_several_players_have_gates(monkeypatch):
+    """With three players, and heads-up once the third has folded on the turn; only for the others' hands, never for ours."""
+    from pokerlab.solver.gate import GatedSolver
+    from pokerlab.solver.multiway import MultiwaySolver
+    from pokerlab.strategies import multiway as play
+
+    made, several = {"two": [], "three": []}, play.MultiwaySolver
+    monkeypatch.setattr(play, "MultiwaySolver", lambda *a, **k: made["three"].append(several(*a, **k)) or made["three"][-1])
+    let_in = GatedSolver.let_in
+    monkeypatch.setattr(GatedSolver, "let_in", lambda self, *a: made["two"].append(a) or let_in(self, *a))
+    stats = _play_multiway_pots(2, multiway_gate=1.0)
+    gated = [s for s in made["three"] if s.gates]
+    assert isinstance(made["three"][0], MultiwaySolver) and len(gated) == stats["multiway gated"] > 2
+    assert all(len(s.gates) == s.players - 1 for s in gated)
+    assert all(g.extra.max() > 0 and g.worth.max() > 0 and 0 <= g.come.min() <= g.come.max() <= 1 for s in gated for g in s.gates.values())
+    assert made["two"] and all(extra.max() > 0 for _, extra, _ in made["two"])
+
+
+def _play_multiway_pots(street, **more):
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
     game, rake = config.game_info(), make_rake_function(config.rake_config())
     hero = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint", "strategy_params": {
-        "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False, "deep_flop": None}}})
+        **more, "search": True, "multiway": street, "solver": {"postflop_iterations": 5, "turn_lookahead": False, "flop_model": False, "deep_flop": None}}})
     hero.strategy.live.iterations = 4
     live, solve = hero.strategy.live, hero.strategy.live.solve
 
@@ -186,3 +208,4 @@ def test_the_bot_solves_multiway_pots_at_the_table(street):
     assert not [k for k in s if k.startswith("multiway failed")] and s["fallback_hands"] == 0
     assert s["multiway river"] > 2 and (s["multiway flop"] > 5 or street > 1)
     assert s["blueprint flop"] == 0 or street > 1
+    return s

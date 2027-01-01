@@ -198,6 +198,7 @@ class GTOStrategy(Strategy):
         self._hand_id: int | None = None
         self._correction = 0.0
         self._taken_over: int | None = None  # a hand handed to us after the flop (see ``take_over``)
+        self._handed: Gate | None = None  # the gate that came with it
         self._own: int | None = None  # our hand (combo index) while we decide
         self._shadow = False  # True when following another player's hand (see ``track``)
 
@@ -233,13 +234,15 @@ class GTOStrategy(Strategy):
         """Whether this hand was given to us by ``take_over``."""
         return self._taken_over == obs.hand_id
 
-    def take_over(self, obs: Observation, ranges: dict[int, np.ndarray]) -> None:
-        """Play the rest of a hand that is heads-up since this street; ``ranges`` (by seat) are those at its start."""
+    def take_over(self, obs: Observation, ranges: dict[int, np.ndarray], gate: Gate | None = None) -> None:
+        """Play the rest of a hand that is heads-up since this street; ``ranges`` (by seat) are those at its start.
+        ``gate``: for a river, the hands that should not be there after a turn with more players."""
         self._new_multiway_hand(obs)
         self.ranges = [np.asarray(ranges[s], float) for s in self.order]
         self.processed = sum(a.street < obs.street for a in obs.history)
         self.range_street = Street(obs.street - 1)
         self._taken_over = obs.hand_id
+        self._handed = gate
 
     def new_hand(self, hand_id: int) -> None:
         super().new_hand(hand_id)
@@ -336,7 +339,7 @@ class GTOStrategy(Strategy):
                 top = max(float(solved.max()), 1e-9)
                 self.ranges.append(np.maximum(expand_classes(dict(zip(CLASSES, solved / top))), 0.005))
         self.range_street = Street.PREFLOP
-        self.spot, self.spot_node, self.spot_street, self.pending, self._gate = None, 0, None, None, None
+        self.spot, self.spot_node, self.spot_street, self.pending, self._gate, self._handed = None, 0, None, None, None, None
 
     def _ring_line(self, obs: Observation) -> RingLine | None:
         """This hand's preflop actions in the six-handed solution, if there is one near this stack depth."""
@@ -577,8 +580,10 @@ class GTOStrategy(Strategy):
         if street != self.range_street:
             mask = card_mask(board)
             spot, villain = self.spot, self.post_player[self.villain]
-            self._gate = None
-            if self.gate and spot is not None and len(board) == 5 and len(spot.board) == 4:
+            self._gate, handed, self._handed = None, self._handed, None
+            if handed is not None and len(board) == 5:
+                self._gate = _point(), handed
+            elif self.gate and spot is not None and len(board) == 5 and len(spot.board) == 4:
                 self._gate = _point(), river_gate(spot, self.spot_node, villain, self.gate * spot.given[villain], board[-1])
             self.ranges = [r * mask for r in self.ranges]
             self.range_street = street

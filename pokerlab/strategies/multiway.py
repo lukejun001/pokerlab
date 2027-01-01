@@ -15,6 +15,9 @@ start of a street, the heads-up solver takes over from those ranges.
 
 Flop and turn solves expect a round of betting on the next street
 (``solver.ahead``); with ``ahead=False`` they expect the hand to be checked down.
+
+With ``gate`` a river also reckons with hands the others should not hold after the turn, as heads-up rivers do (``solver.gate``):
+they come along if the river pays them more than our turn solution did. Also where the third player folded on the turn.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pokerlab.agents.heuristics import check_or_call, check_or_fold, raise_to
 from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import Observation, Street
 from pokerlab.solver.ahead import NEXT, NEXT_RAISED, AheadSolver
+from pokerlab.solver.gate import after_several
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.preflop import CLASSES
 from pokerlab.solver.ranges import card_mask, combo_index, expand_classes
@@ -47,11 +51,13 @@ def expected(street: int, players: int) -> MultiSizing:
 
 
 class MultiwayPlay:
-    def __init__(self, table, iterations: int = 60, max_players: int = 4, ahead: bool = True) -> None:
+    def __init__(self, table, iterations: int = 60, max_players: int = 4, ahead: bool = True, gate: float = 0.0) -> None:
         self.table = table  # the BlueprintStrategy that asks
         self.iterations, self.max_players, self.ahead = iterations, max_players, ahead
         self.hand_id: int | None = None
         self.known: dict[int, dict[int, np.ndarray]] = {}  # street -> range of each seat at its start
+        self.gate = gate  # weight of the hands that may come along on a river, next to the expected range
+        self.promised: dict[int, tuple[np.ndarray, np.ndarray]] = {}  # seat -> those hands and what each was worth, for this river
 
     # --- the hand so far ---------------------------------------------------------------
 
@@ -112,7 +118,7 @@ class MultiwayPlay:
     def ranges(self, obs: Observation, street: int) -> dict[int, np.ndarray]:
         """Every remaining player's range at the start of ``street``."""
         if obs.hand_id != self.hand_id:
-            self.hand_id, self.known = obs.hand_id, {}
+            self.hand_id, self.known, self.promised = obs.hand_id, {}, {}
         if street not in self.known:
             if street == Street.FLOP:
                 found = {s: self._flop_range(obs, s) for s in self._players(obs, street)}
@@ -126,7 +132,7 @@ class MultiwayPlay:
         """Ranges once ``street`` is over."""
         before = self.ranges(obs, street)
         stay = self._players(obs, street + 1)
-        played = self.table.street_play(obs, street) if street < self.table.multiway else None
+        played, solver = self.table.street_play(obs, street) if street < self.table.multiway else None, None
         if played is None:
             solver, seats = self.solve(obs, street)
             end = solver.trail[-1]
@@ -136,7 +142,12 @@ class MultiwayPlay:
         out = {}
         for s in stay:
             r = before[s] * np.maximum(played.get(s, 1.0), FLOOR)
-            out[s] = r / max(r.max(), 1e-12)
+            top = max(r.max(), 1e-12)
+            out[s] = r / top
+            if self.gate and street == Street.TURN and isinstance(solver, AheadSolver):
+                worth = solver.worth(end, obs.board[4], seats.index(s))
+                if worth is not None:
+                    self.promised[s] = self.gate * before[s] / top * card_mask(obs.board[:5]), worth
         return out
 
     # --- decisions ---------------------------------------------------------------------
@@ -151,6 +162,9 @@ class MultiwayPlay:
         first = path[0][0] if path else seats.index(obs.seat)
         ahead = self.ahead and street < Street.RIVER
         options = {"next_sizing": expected(street, len(seats))} if ahead else {}
+        if street == Street.RIVER and self.promised:
+            options["gates"] = {seats.index(s): known for s, known in self.promised.items() if s != obs.seat and s in seats}
+            self.table.stats["multiway gated"] += 1
         solver = (AheadSolver if ahead else MultiwaySolver)(
             obs.board[: 2 + street], [ranges[s] for s in seats], [paid[s] for s in seats], [whole[s] for s in seats],
             sum(paid.values()) - sum(paid[s] for s in seats), first, sizing(street, len(seats)), obs.big_blind, path,
@@ -173,7 +187,9 @@ class MultiwayPlay:
         if len(seats) == 2:
             if self.table.search is None:
                 return None
-            self.table.search.take_over(obs, self.ranges(obs, obs.street))
+            ranges, other = self.ranges(obs, obs.street), next(s for s in seats if s != obs.seat)
+            known = self.promised.get(other) if obs.street == Street.RIVER else None
+            self.table.search.take_over(obs, ranges, after_several(seats.index(other), *known) if known else None)
             return self.table.search.decide(obs)
         solver, seats = self.solve(obs, obs.street)
         node = solver.nodes[solver.trail[-1]]
