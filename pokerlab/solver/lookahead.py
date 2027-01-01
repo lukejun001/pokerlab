@@ -29,6 +29,7 @@ import random
 import numpy as np
 
 from pokerlab.solver import compiled as ck
+from pokerlab.solver import cores
 from pokerlab.solver.ranges import COMBOS
 from pokerlab.solver.street import DECISION, LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
@@ -125,11 +126,20 @@ class LookaheadSolver(BulkSolver):
     def _river_pass(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray, mode: int) -> np.ndarray:
         """Values of all turn leaves for ``p`` (rows as in ``self.leaves``): one sweep through every river."""
         o, sub, r = 1 - p, self.sub, self.river
-        values = ck.river_pass(
-            *sub.links, sub.folder, sub.won, sub.bets[:, p].copy(), sub.roots, self._sub_terms, self._sub_shows, p, mode,
-            *self._schedule(), r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
-            r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p, reach_o, self._sub_regrets[p], self._sub_regrets[o],
-            self._sub_sums[p], self._sub_sums[o])
+        bets, schedule = sub.bets[:, p].copy(), self._schedule()
+        by_card = (r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o], r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p])
+        play = (self._sub_regrets[p], self._sub_regrets[o], self._sub_sums[p], self._sub_sums[o])
+
+        def sweep(cards: slice) -> np.ndarray:
+            return ck.river_pass(*sub.links, sub.folder, sub.won, bets, sub.roots, self._sub_terms, self._sub_shows, p, mode, *schedule,
+                                 *(x[cards] for x in by_card), reach_p, reach_o, *(x[cards] for x in play))
+
+        k = len(self.cards)
+        if cores.busy():
+            edges = np.linspace(0, k, min(cores.BLOCKS, k) + 1).astype(int)
+            values = sum(cores.each(sweep, [slice(a, b) for a, b in zip(edges[:-1], edges[1:])]))
+        else:
+            values = sweep(slice(0, k))
         turn_bets = self.flat.bets[self.leaves, p]
         mass = self.payoffs.mass(p, np.ascontiguousarray(reach_o.T))
         return values * self.weight[p] - (mass * turn_bets).T

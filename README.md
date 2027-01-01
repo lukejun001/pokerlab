@@ -190,6 +190,7 @@ pokerlab/
     compiled.py      the solver's inner loops (numba)
     lookahead.py     the turn solved together with the river
     deepflop.py      the flop solved together with a sample of turns and rivers
+    cores.py         several cores for one solve, when one table is played
     gate.py          rivers that also reckon with hands the turn should have ruled out
     safe.py          leaning on a read without giving a perfect opponent more than a set amount
     leafmodel.py     learned value of flop leaves (data/flop_leaf_model.npz)
@@ -500,7 +501,8 @@ iterations a solve takes about 0.6 s on the flop and on the turn and 0.1 s on
 the river with equity leaves (one core; real ranges are narrower). The two
 defaults cost more: the flop model makes a flop solve three to four times
 slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 3 to 11 s;
-`table` and `pokerth` share it out over up to four cores, which about halves that. Use
+`table` and `pokerth` share it out over up to four cores, which about halves that, and turns
+likewise (`solver/cores.py`). Use
 `gto?deep_flop=null&turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
 are solved once per process and cached.
 

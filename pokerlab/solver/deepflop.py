@@ -18,12 +18,12 @@ come on the turn. So a hand's sampled turns (those it does not hold) share a wei
 from __future__ import annotations
 
 import random
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import numpy as np
 
 from pokerlab.solver import compiled as ck
+from pokerlab.solver import cores
 from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, river_sample
 from pokerlab.solver.postflop import ComboPayoffs
 from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
@@ -32,14 +32,6 @@ from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTre
 TURN_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in_most=3.0)
 RIVER_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in=False)
 TURNS, RIVERS = 16, 2
-_pool: ThreadPoolExecutor | None = None
-
-
-def use_threads(threads: int) -> None:
-    """Solve this many turn cards at a time in this process. Changes the speed, not the play: made for a program
-    that runs one table. Simulations use one thread in each of many processes."""
-    global _pool
-    _pool = ThreadPoolExecutor(threads) if threads > 1 else None
 
 
 @lru_cache(maxsize=512)
@@ -154,6 +146,6 @@ class DeepFlopSolver(BulkSolver):
         def sweep(turn: _Turn) -> np.ndarray:
             return turn.sweep(p, mine, theirs, self._mode, weight, discount)
 
-        total = sum((_pool.map if _pool else map)(sweep, self.after))
+        total = sum(cores.each(sweep, self.after))
         mass = self.payoffs.mass(p, np.ascontiguousarray(reach_o[self.leaves].T))
         values[self.leaves] = total * self.weight[p] - (mass * self.flat.bets[self.leaves, p]).T

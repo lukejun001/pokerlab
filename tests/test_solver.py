@@ -429,7 +429,8 @@ def test_a_flop_expects_a_shove_on_the_turn_and_a_raise_on_the_river():
 
 
 def test_threads_do_not_change_a_deep_flop():
-    from pokerlab.solver.deepflop import DeepFlopSolver, use_threads
+    from pokerlab.solver.cores import use_threads
+    from pokerlab.solver.deepflop import DeepFlopSolver
 
     tree, reach, combos, board, stacks = _flop_spot()
     solvers = []
@@ -443,6 +444,27 @@ def test_threads_do_not_change_a_deep_flop():
         use_threads(1)
     for node in solvers[0].regrets:
         assert np.array_equal(solvers[0].regrets[node], solvers[1].regrets[node])
+
+
+def test_threads_do_not_change_a_turn():
+    from pokerlab.solver.cores import use_threads
+    from pokerlab.solver.lookahead import LookaheadSolver
+
+    tree, reach, payoffs, combos, board, behind = _turn_spot()
+    solvers = []
+    try:
+        for threads in (2, 3, 1):
+            use_threads(threads)
+            solvers.append(LookaheadSolver(tree, reach, payoffs, combos, board, behind))
+            solvers[-1].iterate(6)
+            assert solvers[-1].best_response_values() is not None
+    finally:
+        use_threads(1)
+    two, three, one = solvers
+    for node in one.regrets:
+        assert np.array_equal(two.regrets[node], three.regrets[node])  # the number of cores never matters
+        assert np.allclose(two.regrets[node], one.regrets[node], rtol=1e-4, atol=1e-2)  # adding up in parts: last digits
+    assert np.allclose(two.best_response_values(), one.best_response_values(), rtol=1e-6)
 
 
 def test_sampled_turns_look_like_the_deck():

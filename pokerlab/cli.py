@@ -318,8 +318,8 @@ def cmd_attack(args: argparse.Namespace) -> int:
 
 
 def live_threads() -> None:
-    """One table with people waiting: let a flop use a few of the processor's cores."""
-    from pokerlab.solver.deepflop import use_threads
+    """One table with people waiting: let a solve use a few of the processor's cores."""
+    from pokerlab.solver.cores import use_threads
 
     use_threads(max(1, min(4, (os.cpu_count() or 1) // 3)))
 
