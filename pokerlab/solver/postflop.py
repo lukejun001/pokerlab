@@ -115,6 +115,7 @@ class SpotSolution:
     stacks: tuple[float, float] = (0.0, 0.0)  # most each player can put in on this street
     others: bool = False  # hands too unlikely to be solved play like the average of the range, instead of never
     given: tuple[np.ndarray, np.ndarray] | None = None  # the ranges the solve was asked for (1326 weights each)
+    extra: np.ndarray | None = None  # with a gate: the hands that could come along (1326 weights)
 
     @property
     def tree(self) -> StreetTree:
@@ -234,4 +235,4 @@ def solve_spot(board: tuple[int, ...], ranges: tuple[np.ndarray, np.ndarray], po
         solver.locks.update(locks)
     solver.iterate(iterations)
     return SpotSolution(solver, (combos[0], combos[1]), tuple(board), (bets[0] + behind[0], bets[1] + behind[1]),
-                        others, given)
+                        others, given, gate.extra if gate else None)

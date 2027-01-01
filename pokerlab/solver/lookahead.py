@@ -117,7 +117,7 @@ class LookaheadSolver(BulkSolver):
         super().__init__(tree, ranges, payoffs)
         if len(board) != 4:
             raise ValueError("lookahead solving needs a turn board")
-        self.cards = river_sample(board, river_cards)
+        self.cards, self.river_sizing = river_sample(board, river_cards), river_sizing
         self.river = RiverCards(combos, board, self.cards)
         self.weight = self.river.weight
         self.adjust = check_down(self.river, payoffs) if even and len(self.cards) < 48 else None  # see ``check_down``

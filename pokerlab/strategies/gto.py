@@ -47,7 +47,7 @@ from pokerlab.agents.heuristics import all_in, check_or_call, opponent_vpip
 from pokerlab.agents.preflop import hand_class, preflop_percentile
 from pokerlab.engine.actions import Action, ActionType, with_odds
 from pokerlab.engine.observations import ActionRecord, Observation, Street
-from pokerlab.solver.gate import Gate, river_gate
+from pokerlab.solver.gate import Gate, river_gate, turn_gate
 from pokerlab.solver.leafmodel import default_model
 from pokerlab.solver.postflop import SpotSolution, solve_spot
 from pokerlab.solver.preflop import (CLASSES, DEFAULT_REALIZATION, PreflopSolution, measured_realization,
@@ -146,6 +146,7 @@ class GTOStrategy(Strategy):
         count_rake: bool = True,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
         thorough: bool = False,
+        turn_gate: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -162,8 +163,8 @@ class GTOStrategy(Strategy):
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
         self.river_iterations = river_iterations  # cheap: 0.2 s, and under 0.1% of the pot from settled
-        # ``thorough``: take the time a real game leaves. Flops see every turn card, turns expect our whole river menu and all are solved for
-        # longer, for about eight times the work on flop and turn and three on the river. Best with a few cores (``solver.cores``).
+        # ``thorough``: take the time a real game leaves. Turns expect our whole river menu, turns and rivers are solved for longer, for about
+        # eight times the work on the turn and three on the river. Best with a few cores (``solver.cores``).
         self.river_menu = self.sizing if thorough else None  # None: the small one of ``solver.lookahead``
         if thorough:
             self.lookahead_iterations, self.river_iterations = max(lookahead_iterations, 300), max(river_iterations, 1000)
@@ -172,9 +173,11 @@ class GTOStrategy(Strategy):
         if flop_model and self.leaf_model is None:
             raise ValueError("no flop leaf model; train one with pokerlab.solver.leafmodel")
         # Flops solved with the turn and river played out (solver.deepflop): (turn cards, rivers for
-        # each, iterations). Two to eight seconds of one core for a decision instead of one or two; ``thorough`` takes 7.5 times that.
+        # each, iterations). Two to eight seconds of one core for a decision instead of one or two.
         self.deep_flop = tuple(deep_flop) if deep_flop else None
-        self.long_flop = bool(thorough and deep_flop)
+        # With ``thorough`` and ``turn_gate``: flops see every turn card and are solved longer (7.5 times the work), and turns also meet the hands
+        # the flop should have sorted out. Only together: cleaner flop ranges taken for granted on the turn cost more than they win.
+        self.long_flop = self.turn_gate = bool(thorough and deep_flop and turn_gate and gate)
         if self.long_flop:
             self.deep_flop = tuple(max(a, b) for a, b in zip(deep_flop, (49, 2, 150)))
         # Preflop leaves use realization factors measured per line (solver.realization) if available.
@@ -189,7 +192,7 @@ class GTOStrategy(Strategy):
         # weight next to the expected range. 0 trusts the turn completely.
         self.gate = gate
         self.count_rake = count_rake  # every solve pays out what the table's rake leaves
-        self._gate: tuple[tuple, Gate | None] | None = None  # for the river being played: (from where on, gate)
+        self._gate: tuple[tuple, Gate | None] | None = None  # for the street being played: (from where on, gate)
         self.fallback = EquityStrategy(seed=seed)
         # Where another strategy played preflop: (observation, seat) -> weights of the 169 classes, or None.
         self.preflop_range = None
@@ -583,8 +586,12 @@ class GTOStrategy(Strategy):
             self._gate, handed, self._handed = None, self._handed, None
             if handed is not None and len(board) == 5:
                 self._gate = _point(), handed
-            elif self.gate and spot is not None and len(board) == 5 and len(spot.board) == 4:
-                self._gate = _point(), river_gate(spot, self.spot_node, villain, self.gate * spot.given[villain], board[-1])
+            elif self.gate and spot is not None and len(board) == len(spot.board) + 1:
+                came = self.gate * spot.given[villain]
+                if len(board) == 5:  # what came through the gate of the turn may be here too
+                    self._gate = _point(), river_gate(spot, self.spot_node, villain, came if spot.extra is None else np.maximum(came, spot.extra), board[-1])
+                elif self.turn_gate:
+                    self._gate = _point(), turn_gate(spot, self.spot_node, villain, came, board[-1], even=False)
             self.ranges = [r * mask for r in self.ranges]
             self.range_street = street
             self.spot = None
@@ -614,7 +621,7 @@ class GTOStrategy(Strategy):
         elif exact := None if ours else self._exact_sizing(spot.tree, node, a, state["raises"]):
             if self._gate and self._gate[1] and _point(state) != self._gate[0]:
                 gate = self._gate[1]
-                self._gate = _point(state), river_gate(spot, node, gate.player, gate.extra)
+                self._gate = _point(state), (river_gate if len(board) == 5 else turn_gate)(spot, node, gate.player, gate.extra)
             spot, node = self._solve(board, state, to_act=actor, sizing=exact), 0
             self.stats["solves"] += 1
         idx = self._map_action(spot.tree, node, a, a.amount if a.type in (ActionType.BET, ActionType.RAISE) else 0.0)
@@ -740,7 +747,7 @@ class GTOStrategy(Strategy):
                sizing: Sizing | None = None) -> SpotSolution:
         turn = self.turn_lookahead and len(board) == 4
         flop = self.deep_flop if len(board) == 3 else None
-        gate = self._gate[1] if self._gate and len(board) == 5 and _point(state) == self._gate[0] else None
+        gate = self._gate[1] if self._gate and len(board) > 3 and _point(state) == self._gate[0] else None
         self.stats["gated"] += gate is not None
         iterations = (flop[2] if flop else self.lookahead_iterations if turn
                       else self.river_iterations if len(board) == 5 else self.postflop_iterations)

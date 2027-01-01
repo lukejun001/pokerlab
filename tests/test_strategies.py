@@ -118,10 +118,71 @@ def test_thorough_flops_see_every_turn_card(monkeypatch):
         return solve(board, *args, iterations=3, deep=deep and (2, 1), planned=planned, **more)
 
     monkeypatch.setattr(gto, "solve_spot", quick)
-    for spec, want in (({"thorough": True}, (49, 2, 150, True)), ({}, (16, 2, 60, False)), ({"thorough": True, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
+    both = {"thorough": True, "turn_gate": True}
+    for spec, want in ((both, (49, 2, 150, True)), ({"thorough": True}, (16, 2, 60, False)), ({**both, "gate": 0.0}, (16, 2, 60, False)),
+                       ({"turn_gate": True}, (16, 2, 60, False)), ({**both, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
         asked.clear()
         heads_up("gto", "CallingStation", 4, **{"deep_flop": [16, 2, 60], "turn_lookahead": False, "postflop_iterations": 5, **spec})
         assert asked and set(asked) == {want}
+
+
+def test_turns_are_solved_with_the_hands_that_should_not_be_there(monkeypatch):
+    """With ``turn_gate`` the gate comes from the flop solution, after an unusual bet from the turn solution before it, and the river
+    lets in what came through it."""
+    from pokerlab.engine.actions import Action, ActionType
+    from pokerlab.solver import gate
+    from pokerlab.strategies import gto
+
+    class Bettor:
+        """Checks and calls up to the turn, then often bets a size of its own."""
+
+        def __init__(self, seed):
+            self.rng = random.Random(seed)
+
+        def new_hand(self, hand_id):
+            pass
+
+        def observe_hand(self, record):
+            pass
+
+        def act(self, obs):
+            kind = ActionType.RAISE if obs.can(ActionType.RAISE) else ActionType.BET
+            if obs.street == 2 and obs.can(kind) and self.rng.random() < 0.6:
+                to = obs.current_bet + int((obs.pot + obs.to_call) * 0.5)
+                return Action(kind, max(obs.min_raise_to, min(obs.max_raise_to, to)))
+            return Action.check() if obs.can(ActionType.CHECK) else Action.call()
+
+    config = SimulationConfig(players=2, rake={"percentage": 0, "cap": None},
+                              lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "Nit"}])
+    game, rake, solve, made, rivers = config.game_info(), make_rake_function(config.rake_config()), gto.solve_spot, [], []
+
+    def quick(board, *args, iterations, deep, **more):
+        return solve(board, *args, iterations=2, deep=deep and (49, 1), **{**more, "river_cards": 48, "river_sizing": None})
+
+    def turns(spot, node, player, extra, card=None, even=True):
+        made.append((card is None, gate.turn_gate(spot, node, player, extra, card, even), extra))
+        return made[-1][1]
+
+    def later(spot, node, player, extra, card=None):
+        rivers.append((spot.extra, extra))
+        return gate.river_gate(spot, node, player, extra, card)
+
+    monkeypatch.setattr(gto, "solve_spot", quick)
+    monkeypatch.setattr(gto, "turn_gate", turns)
+    monkeypatch.setattr(gto, "river_gate", later)
+    for use in (True, False):
+        made.clear(), rivers.clear()
+        hero = create_agent("Experimental", "Hero", 5, {"strategy": "gto", "strategy_params": {"thorough": True, "turn_gate": use, "preflop_iterations": 200}})
+        for hand in range(6 if use else 2):
+            play_hand(agents={0: hero, 1: Bettor(hand)}, seats=[0, 1], button_seat=hand % 2, stacks={0: 5000, 1: 5000},
+                      game=game, rake_function=rake, deck_rng=random.Random(f"turn-gate-{hand}"), hand_id=hand, strict=True)
+        assert hero.strategy.stats["fallback_hands"] == 0, hero.strategy.last_error
+        assert all((came is not None) == use for came, _ in rivers) and rivers
+        if use:
+            assert all(g is not None for _, g, _ in made) and {again for again, _, _ in made} == {True, False}
+            assert all((extra >= came).all() for came, extra in rivers)
+        else:
+            assert not made
 
 
 def test_strategy_specs_carry_parameters():
