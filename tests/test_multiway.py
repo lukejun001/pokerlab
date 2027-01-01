@@ -57,6 +57,44 @@ def brute_force(solver, end, p, layers):
     return out
 
 
+def test_a_gate_nobody_or_everybody_takes_with_three_players():
+    ranges = [some_range(k, 250) * card_mask(RIVER) for k in (1, 2, 3)]
+    extra = [None, ranges[1] * 0.5, some_range(7, 200) * card_mask(RIVER)]
+    solve = lambda used, gates=None: MultiwaySolver(RIVER, used, (40, 40, 40), (240, 240, 240), 0, 0, MultiSizing(), 2.0, min_weight=0, gates=gates)
+    offer = lambda chips: {q: (extra[q], np.full(1326, chips)) for q in (1, 2)}
+    plain, nobody = solve(ranges), solve(ranges, offer(1e6))
+    both, everybody = solve([ranges[0], ranges[1] * 1.5, ranges[2] + extra[2]]), solve(ranges, offer(-1e6))
+    for solver in (plain, nobody, both, everybody):
+        solver.iterate(150)
+    for q in (1, 2):
+        kept = nobody.gates[q].extra > 0
+        assert nobody.gates[q].come[kept].max() < 0.01 and everybody.gates[q].come.min() > 0.99
+    play = lambda solver: solver.strategy(0)[:, solver.combos[0]]
+    assert np.abs(play(nobody) - play(plain)).sum(0) @ plain.ranges[0] < 0.02
+    assert np.abs(play(everybody) - play(both)).sum(0) @ plain.ranges[0] < 0.02
+    assert np.abs(play(plain) - play(both)).sum(0) @ plain.ranges[0] > 0.05  # those hands matter
+
+
+def test_two_players_with_a_gate_match_the_heads_up_one():
+    from pokerlab.solver.gate import after_several
+
+    ranges = [some_range(k, 300) * card_mask(RIVER) for k in (1, 2)]
+    came, worth = some_range(9, 300) * card_mask(RIVER), np.random.default_rng(3).uniform(0, 80, 1326)
+    old = solve_spot(RIVER, ranges, 100, (0.0, 0.0), (150.0, 150.0), 0, Sizing(bets=(0.5, 1.0), raises=(1.0,), max_raises=2, all_in_threshold=0.7), 1.0,
+                     iterations=400, min_weight=0, gate=after_several(1, came, worth))
+    new = MultiwaySolver(RIVER, ranges, (50, 50), (200, 200), 0, 0, MultiSizing(all_in=9), 1.0, min_weight=0, gates={1: (came, worth)})
+    new.iterate(400)
+    assert len(old.tree.nodes) == len(new.nodes)
+    hands = old.combos[1]
+    a, b = np.zeros(1326), np.zeros(1326)
+    a[hands], b[new.combos[1]] = old.solver.come, new.gates[1].come
+    faced = came > 0
+    assert 0.1 < a[faced].mean() < 0.9 and np.abs(a - b)[faced].mean() < 0.05
+    mine = old.combos[0]
+    gap = np.abs(new.strategy(0)[:, mine] - old.solver.average_strategy(0)).sum(0) / 2
+    assert gap @ ranges[0][mine] / ranges[0].sum() < 0.05
+
+
 def test_showdowns_with_side_pots_match_enumeration():
     # Player 0 is all-in for 30, player 1 for 80, player 2 covers; 10 from someone who folded before.
     ranges = [some_range(k, 40) for k in (3, 4, 5)]

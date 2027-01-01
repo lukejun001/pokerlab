@@ -18,6 +18,9 @@ really happened into the tree with their real sizes.
 Before the river, a street ends in a showdown over sampled runouts (new ones
 every iteration), which assumes that no more bets follow.
 
+A river can have gates, as ``solver.gate`` has them heads-up: hands a player should not hold after the turn come along
+if that pays them more than the turn solution did (``let_in``).
+
 With more than two players the result has no equilibrium guarantee; ``gains``
 measures what each player could still win by deviating alone.
 """
@@ -307,6 +310,22 @@ def _reaches(parent, sigma, reach):
             reach[s, h] = reach[parent[s], h] * sigma[s - 1, h]
 
 
+class _Gate:
+    """Hands of one player that may come along: how often each does, by regret matching, as in ``solver.gate``."""
+
+    def __init__(self, extra: np.ndarray, worth: np.ndarray) -> None:
+        self.extra, self.worth, self.come = extra, worth, np.ones_like(extra)
+        self._gain, self._loss = np.zeros(len(extra)), np.zeros(len(extra))
+
+    def learn(self, value: np.ndarray, faced: np.ndarray, discount: float) -> None:
+        stay = self.worth * faced
+        now = self.come * value + (1 - self.come) * stay
+        self._gain = np.maximum(discount * self._gain + value - now, 0.0)
+        self._loss = np.maximum(discount * self._loss + stay - now, 0.0)
+        total = self._gain + self._loss
+        self.come = np.where(total > 0, self._gain / np.where(total > 0, total, 1.0), 1.0).astype(np.float32)
+
+
 class MultiwaySolver:
     """Discounted CFR over one street for two to six ranges. Players are in postflop order.
 
@@ -314,21 +333,30 @@ class MultiwaySolver:
 
     def __init__(self, board, ranges, paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_blind: float,
                  path=(), min_weight: float = 1e-3, runs: int = 4, samples: int = 48, seed: int = 0,
-                 rake: Rake = NO_RAKE) -> None:
+                 rake: Rake = NO_RAKE, gates: dict | None = None, planned: int | None = None) -> None:
+        """``gates``: player -> (1326 weights of hands that may come along, on the scale of its range; chips each of them gets otherwise,
+        per hand and deal, already divided by the weight of the others it can face). ``planned``: as in ``StreetSolver._schedule``."""
         self.board, self.players = tuple(board), len(paid)
+        self.planned, gates = planned, gates or {}
         self.dead, self.stacks, self.big_blind, self.rake = dead, tuple(map(float, stacks)), big_blind, rake
         n = self.players
         self.nodes, self.trail = build_tree(paid, stacks, dead, to_act, sizing, big_blind, tuple(path))
         self.start = tuple(map(float, paid))
         live = card_mask(self.board)
         self.combos, self.ranges = [], []
-        for r in ranges:
+        self.gates = {}
+        for p, r in enumerate(ranges):
             r = np.asarray(r, float) * live
             if r.max() <= 0:
                 r = live.astype(float)
-            keep = np.flatnonzero(r > min_weight * r.max())
+            every = r + gates[p][0] * live if p in gates else r
+            keep = np.flatnonzero(every > min_weight * every.max())
+            total = r[keep].sum()
             self.combos.append(keep)
-            self.ranges.append((r[keep] / r[keep].sum()).astype(np.float32))
+            self.ranges.append((r[keep] / total).astype(np.float32))
+            if p in gates:
+                extra, worth = gates[p]
+                self.gates[p] = _Gate((extra[keep] / total).astype(np.float32), np.asarray(worth, float)[keep])
         self.c1 = [_CARD1[c].astype(np.int64) for c in self.combos]
         self.c2 = [_CARD2[c].astype(np.int64) for c in self.combos]
         self.same = [[self._match(a, b) for b in self.combos] for a in self.combos]
@@ -499,13 +527,29 @@ class MultiwaySolver:
             self.reach[q][0] = self.ranges[q]
         for _ in range(n):
             self.iterations += 1
-            t = self.iterations
-            past = (t - 1) ** 1.5
+            t, power, weight = self.iterations, 1.5, (self.iterations / 10) ** 3
+            if self.planned:  # see ``StreetSolver._schedule``
+                power, weight = 1 + 3 * min(t / self.planned, 1.0), 1000 * (t / self.planned) ** 5
+            past = (t - 1) ** power
             for p in range(self.players):
                 for q in range(self.players):
                     ck.match_all(kind, player, count, row, q, self.regrets[q], self.sigma[q])
+                    if q in self.gates:
+                        self.reach[q][0] = self.ranges[q] + self.gates[q].extra * self.gates[q].come
                     _reaches(self.parents[q], self.sigma[q], self.reach[q][:self.sizes[q]])
-                self._train(p, self._deal(p), (t / 10) ** 3, past / (past + 1))
+                self._train(p, self._deal(p), weight, past / (past + 1))
+                if p in self.gates:
+                    self.gates[p].learn(self.values[p][0], self._faced(p), past / (past + 1))
+
+    def _faced(self, p: int) -> np.ndarray:
+        """Weight of all opponents' hands together that each hand of ``p`` can face at the start, as they are now."""
+        out = np.ones(len(self.combos[p]))
+        for q in range(self.players):
+            if q != p:
+                x = np.empty((len(out), 1), np.float32)
+                ck.mass_kernel(self.c1[p], self.c2[p], self.same[p][q], self.c1[q], self.c2[q], self.reach[q][:1].T.copy(), x)
+                out *= np.maximum(x[:, 0], 0)
+        return out
 
     def _deal(self, p: int) -> np.ndarray:
         """The next few runouts of player ``p``'s shuffled deck of them, so that all come up equally often."""

@@ -8,7 +8,7 @@ import pytest
 from pokerlab.solver.ahead import NEXT, NEXT_RAISED, AheadSolver
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver
 from pokerlab.solver.postflop import solve_spot
-from pokerlab.solver.ranges import COMBO_INDEX, _strengths
+from pokerlab.solver.ranges import _CARD1, _CARD2, COMBO_INDEX, _strengths, card_mask
 from pokerlab.solver.street import Sizing
 
 TURN = (0, 17, 30, 43)
@@ -102,6 +102,44 @@ def test_values_match_playing_out_every_hand():
                         rivers.append(play(solver.next_roots[leaf], k, held, ranks)[p])
                 expected += weight * np.mean(rivers)
             assert got[where[p][COMBO_INDEX[mine]]] == pytest.approx(expected, rel=2e-3, abs=2e-3)
+
+
+@pytest.mark.parametrize("bets", [False, True])
+def test_what_a_hand_is_worth_on_a_river_card(bets):
+    """Over all cards it adds up to the value of the end of the turn; with betting, playing the river perfectly is worth more."""
+    menu = NEXT if bets else MultiSizing(bets=(), raises=(), max_raises=0, closed=True)
+    solver = AheadSolver(TURN, [some_range(k, 300) for k in (1, 2, 3)], (30, 30, 30), (230, 230, 230), 5, 0, SMALL, 1.0, runs=8, next_sizing=menu)
+    solver.iterate(10)
+    solver.gains()  # leaves everybody's average play in ``reach``
+    cards = [r[0] for r in solver.runouts]
+    solver._average = True
+    for node in (solver.open[0], next(i for i in solver.open if sum(solver.nodes[i].folded) == 1)):
+        for p in (q for q in range(3) if not solver.nodes[node].folded[q]):
+            total, mine = 0.0, solver.combos[p]
+            for card in cards:
+                worth = solver.worth(node, card, p)[mine]
+                on, faced = card_mask((*TURN, card)), 1.0
+                for q in range(3):
+                    if q != p:
+                        w = np.zeros(1326)
+                        w[solver.combos[q]] = solver.reach[q][solver.seq_at[node, q]]
+                        w *= on
+                        held = np.bincount(_CARD1, w, 52) + np.bincount(_CARD2, w, 52)
+                        faced = faced * (w.sum() - held[_CARD1[mine]] - held[_CARD2[mine]] + w[mine])
+                total = total + worth * faced * on[mine]
+            total = total / (46 * solver.clear)  # every hand misses 46 of the 48 cards
+            value = solver._sweep(p, range(len(cards)))[node]
+            paid, all_faced = solver.nodes[node].paid[p] - 30, np.ones(len(mine))
+            for q in range(3):
+                if q != p:
+                    x = np.empty((solver.sizes[q], len(mine)), np.float32)
+                    solver._mass(p, q, x)
+                    all_faced = all_faced * x[solver.seq_at[node, q]]
+            value = value + paid * all_faced
+            scale = np.abs(value).max()
+            assert (total > value - 5e-3 * scale).all()
+            assert (np.abs(total - value).max() > 0.02 * scale) == bets
+    assert solver.worth(0, cards[0], 0) is None and solver.worth(solver.open[0], TURN[0], 0) is None
 
 
 def test_two_players_come_close_to_the_exact_turn_and_river_solver():

@@ -22,7 +22,7 @@ from numba import njit
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver.abstraction import board_buckets
-from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _flat, _showdowns, build_tree
+from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _flat, _reaches, _showdowns, build_tree
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS
 
 NEXT = MultiSizing(bets=(0.7,), raises=(), max_raises=1, all_in=0.7, closed=True)
@@ -221,6 +221,47 @@ class AheadSolver(MultiwaySolver):
         regrets, sums = self._update
         self.next_regrets[p] = np.maximum(discount * self.next_regrets[p] + regrets, 0, dtype=np.float32)
         self.next_sums[p] += np.float32(weight) * sums
+
+    def worth(self, node: int, card: int, p: int) -> np.ndarray | None:
+        """What every hand of ``p`` can win at most when ``card`` comes as the river after end ``node`` of a turn, while the others
+        play as this solution does: chips from there on, per deal it can be in (1326 values; 0 for hands that are not in the range).
+        None if this solution did not play that on."""
+        cards = [r[0] for r in self.runouts]
+        if len(self.board) != 4 or node not in self.open or card not in cards or self.nodes[node].folded[p]:
+            return None
+        k, n, base, at = cards.index(card), self.players, self.next_base[p], self.open.index(node)
+        mass, wins, ties = self.work[p]
+        before, self._average = self._average, True
+        try:
+            for q in range(n):
+                self._match_next(q)
+                self.reach[q][0] = self.ranges[q]
+                _reaches(self.parents[q], self.average(q), self.reach[q][:self.sizes[q]])
+                _reach_next(self.next_parent[q], self.next_sigma[q], self.group[q][k], self.reach[q], self.sizes[q])
+        finally:
+            self._average = before
+        for q in range(n):  # not ``_on``: a hand may be worth something where the others hardly ever are
+            if q != p:
+                part = slice(base[q], base[q] + len(self.reach[q]))
+                _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q], self.same[p][q],
+                         self.reach[q], np.ones(len(self.reach[q]), np.bool_), mass[part], wins[part], ties[part], self.spare)
+        on, after = np.ones(len(mass), np.bool_), self.next_values[p]
+        _flat(self.next_ends[p], self.next_seq, n, p, self.next_won[p], mass, base, on, after)
+        _showdowns(self.next_shows[p], self.next_seq, n, p, *self.next_layers[p], mass, wins, ties, base, on, after)
+        player, first, count, children, _ = self.next_links
+        root = int(self.next_roots[at])
+        stop = int(self.next_roots[at + 1]) if at + 1 < len(self.next_roots) else len(player)
+        for i in range(stop - 1, root - 1, -1):
+            if player[i] >= 0:
+                below = after[children[first[i]:first[i] + count[i]]]
+                after[i] = below.max(axis=0) if player[i] == p else below.sum(axis=0)
+        faced = np.ones(len(self.combos[p]), np.float64)
+        for q in range(n):
+            if q != p:
+                faced *= mass[base[q] + self.seq_at[node, q]]
+        out = np.zeros(len(COMBOS))
+        out[self.combos[p]] = np.where(faced > 0, after[root] / np.where(faced > 0, faced, 1.0), 0.0) * self.live[p][k]
+        return out
 
     def gains(self) -> list[float]:
         """As in ``MultiwaySolver``, for deviations on this street only; everyone keeps the average play on the next."""

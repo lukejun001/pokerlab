@@ -26,6 +26,7 @@ import numpy as np
 from pokerlab.solver.deepflop import DeepFlopSolver
 from pokerlab.solver.lookahead import LookaheadSolver
 from pokerlab.solver.postflop import ComboPayoffs, SpotSolution
+from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS
 from pokerlab.solver.street import DECISION, StreetSolver, build_street
 
 
@@ -139,6 +140,18 @@ def turn_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, car
         return fixed._values(0, player, weights, True)
 
     return Gate(player, extra, worth)
+
+
+def after_several(player: int, extra: np.ndarray, worth: np.ndarray) -> Gate:
+    """The gate on a river for two after a turn with more players. ``worth`` comes from ``AheadSolver.worth``: chips per deal a hand can be in."""
+
+    def of(ours: np.ndarray, weights: np.ndarray, theirs: np.ndarray) -> np.ndarray:
+        w = np.zeros(len(COMBOS))
+        w[ours] = weights
+        cards = np.bincount(_CARD1, w, 52) + np.bincount(_CARD2, w, 52)
+        return worth[theirs] * (w.sum() - cards[_CARD1[theirs]] - cards[_CARD2[theirs]] + w[theirs])
+
+    return Gate(player, extra, of)
 
 
 def river_gate(spot: SpotSolution, node: int, player: int, extra: np.ndarray, card: int | None = None) -> Gate | None:
