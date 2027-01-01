@@ -649,7 +649,7 @@ a third. Only more than that counts as a read. Then it leans toward the best ans
 and what it may do is limited by principles, not by how weak the opponent looks:
 
 - an opponent who knew exactly how it has adjusted could win at most 2% of the pot more on a
-  street than from its balanced play (`risk`; before the flop 0.02bb a hand);
+  street than from its balanced play (`risk`; before the flop 0.02bb a hand heads-up);
 - on the river, a read never makes it bet or raise more often than the solution does where hardly
   any worse hand would call and hardly any better one would fold;
 - with a read, a play the solution makes at most 5% of the time is dropped if another one is
@@ -679,6 +679,12 @@ a street (average of river and turn):
 | its own read after 1,000 hands | +6.6 | not run | +21 |
 | its own read after 200 hands | +7.4 | not run | +21 |
 | its own read after 50 hands | +4.0 | not run | +13 |
+
+At tables of three to six it uses no reads before the flop, unless asked to (`adaptive?table_reads=true`, `solver/reads.py`): once somebody
+has raised, the rest of the preflop hand is solved with the players it knows moved as far from balanced as their records are, and
+what that changes is carried over to the stored play, within the same limit. At eight tables of weak players that is worth
++3.4 +/- 1.6 bb/100 (one standard error), worked out in the model against what those players really do, and it costs 0.5 if they
+turn out to be balanced. Those tables were used to build it, so this is no test yet.
 
 A higher `risk` wins more from weak players and gives a perfect opponent more, up to exactly that
 limit. It is one number to change.
@@ -1035,6 +1041,22 @@ Turn and river together, as in the table with the gate, on 23 new spots (percent
 | expects a bet and a raise (now) | 3.56 +/- 0.89 | **2.01 +/- 0.34** |
 
 So the new turn solve wins back 0.85 +/- 0.16 as the bot plays, and the gate is still worth 1.55 +/- 0.56.
+
+**Thinking longer.** All of that had to fit into about twice the computing time. A real game leaves more: `gto?thorough=true`
+(also `exploit` and `adaptive`) solves turns with 300 iterations instead of 100 and expects the bot's whole betting menu on the
+river, and it solves rivers with 1,000 iterations instead of 300. What a perfect opponent wins from our turn and river as
+played, with the gate, in percent of the pot (one standard error, 12 river cards):
+
+| | 12 spots to choose | 24 new ones to confirm | time of a turn solve |
+|---|---|---|---|
+| as before (the default) | 1.27 +/- 0.19 | 1.36 +/- 0.16 | 1 |
+| thorough turns | 0.60 +/- 0.09 | | 7.7 |
+| **thorough turns and rivers (`thorough=true`)** | 0.56 +/- 0.09 | **0.49 +/- 0.03** | 7 |
+
+Better by 0.86 +/- 0.16 on the new spots, and on every one of the 36. The yardstick itself is 0.15 away from settled, so not
+much of the 0.49 is left to find this way. With all 48 river cards, as at the table, a solve takes about four times as long as
+in this test, so this is for play with a few cores (`solver/cores.py`; `table` and `pokerth` use up to four), not for simulations. The flop
+is not part of it yet.
 
 Pots with three or four players are solved by another solver (`solver/ahead.py`), which expected no raise on the
 next street either. No exact yardstick exists for three players, so it played the turn heads-up, with the bot's
