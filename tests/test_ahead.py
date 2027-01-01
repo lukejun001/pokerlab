@@ -182,3 +182,21 @@ def test_three_players_on_the_turn_expect_a_raise_on_the_river():
                          zip(solver.next_roots, [*solver.next_roots[1:], len(solver.next_nodes)]))
         assert np.isfinite(solver.strategy(0)).all()
     assert most == {NEXT: 2, NEXT_RAISED: 3}  # nothing, the bet, and here the raise is all-in
+
+
+def test_a_round_is_the_same_on_several_cores():
+    """From the same state. Over many rounds rounding may tip a hand between two options that are worth the same."""
+    from pokerlab.solver.cores import use_threads
+    solver = AheadSolver(TURN, [some_range(k, 150) for k in range(3)], (30, 30, 30), (230, 130, 230), 10, 0, SMALL, 1.0, next_sizing=NEXT_RAISED, runs=6)
+    solver.iterate(5)
+    try:
+        for p in range(3):
+            rounds = {}
+            for threads in (1, 2, 3, 2):
+                use_threads(threads)
+                rounds[threads] = [solver._sweep(p, range(3, 13), train=True).copy(), *solver._update]
+            for one, two, three in zip(rounds[1], rounds[2], rounds[3]):
+                assert np.abs(one).max() > 0 and np.allclose(one, two, rtol=0, atol=1e-5 * np.abs(one).max())
+                assert np.array_equal(two, three)  # the number of cores never matters
+    finally:
+        use_threads(1)

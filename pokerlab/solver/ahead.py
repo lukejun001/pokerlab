@@ -13,6 +13,8 @@ them. On the next street a player acts by how good the hand has become on the
 new board: on the river its place among the hands the players can hold, on the turn
 its group in ``solver.abstraction``. Those strategies are learned together with
 the street's own. After the next street the hand is checked down.
+
+With several cores (``solver.cores``) the runouts of a round are worked out side by side.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import numpy as np
 from numba import njit
 
 from pokerlab.solver import compiled as ck
+from pokerlab.solver import cores
 from pokerlab.solver.abstraction import board_buckets
 from pokerlab.solver.multiway import MultiSizing, MultiwaySolver, _against, _flat, _reaches, _showdowns, build_tree
 from pokerlab.solver.ranges import _CARD1, _CARD2, COMBOS
@@ -30,7 +33,7 @@ NEXT_RAISED = MultiSizing(bets=(0.7,), raises=(1.0,), max_raises=2, all_in=3.0, 
 RIVER_GROUPS = 40
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _reach_next(parent, sigma, group, reach, first):
     """Reach of the next street's sequences on one runout: a hand plays like its group."""
     hands = reach.shape[1]
@@ -40,7 +43,7 @@ def _reach_next(parent, sigma, group, reach, first):
             reach[first + r, h] = reach[up, h] * sigma[r, group[h]]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _back_next(nodes, player, first, count, children, row, seq_at, p, sigma, group, weights, reach, values, regrets, sums, train):
     """Values of the next street from its ends up; ``regrets``/``sums`` collect this runout's updates per group."""
     hands = values.shape[1]
@@ -85,6 +88,7 @@ class AheadSolver(MultiwaySolver):
                           for p in range(self.players)]
         self._buffers()
         self.next_values = [np.zeros((len(self.next_player), len(self.combos[p])), np.float32) for p in range(self.players)]
+        self._rooms: list[list[tuple]] = [[] for _ in range(self.players)]  # memory for runouts worked out at the same time
 
     # --- the next street ----------------------------------------------------------------
 
@@ -183,37 +187,58 @@ class AheadSolver(MultiwaySolver):
                      self.next_sigma[q])
 
     def _sweep(self, p: int, runs, train: bool = False) -> np.ndarray:
-        n, hands, base = self.players, len(self.combos[p]), self.next_base[p]
-        values, after = self.values[p], self.next_values[p]
-        values[self.ends] = 0
-        shows = np.zeros((len(self.nodes), hands), np.float32)
-        mass, wins, ties = self.work[p]
-        regrets, sums = (np.zeros_like(self.next_regrets[p]) for _ in range(2)) if train else (self.next_regrets[p], self.next_sums[p])
+        for q in range(self.players):
+            self._match_next(q)
+        if cores.busy() and len(runs) > 1:
+            parts = np.array_split(np.array(runs), min(cores.BLOCKS, len(runs)))
+            shows, regrets, sums = (sum(x) for x in zip(*cores.each(lambda part: self._apart(p, part, train), parts)))
+        else:
+            shows, regrets, sums = self._runouts(p, runs, train, self.reach, self.work[p], self.spare, self.next_values[p])
+        self.values[p][self.ends] = 0
+        self._pay(p, runs, shows, self._on(p, self.next_base[p]), self.next_base[p], *self.work[p])
+        if train:
+            self._update = regrets, sums
+        return self.values[p]
+
+    def _apart(self, p: int, runs, train: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``_runouts`` in memory of its own, as many as there are threads at work."""
+        try:
+            room = self._rooms[p].pop()
+        except IndexError:
+            room = ([np.zeros_like(r) for r in self.reach], np.zeros_like(self.work[p]), np.empty_like(self.spare),
+                    np.zeros_like(self.next_values[p]))
+        for mine, r, size in zip(room[0], self.reach, self.sizes):
+            mine[:size] = r[:size]
+        try:
+            return self._runouts(p, runs, train, *room)
+        finally:
+            self._rooms[p].append(room)
+
+    def _runouts(self, p: int, runs, train: bool, reach, work, spare, after) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Player ``p``'s values at the showdowns and next streets of these runouts, added up, and what the next street learns from them."""
+        n, base, (mass, wins, ties) = self.players, self.next_base[p], work
+        shows = np.zeros((len(self.nodes), len(self.combos[p])), np.float32)
+        regrets, sums = (np.zeros_like(self.next_regrets[p]) for _ in range(2))
         roots = np.array([k for k, i in enumerate(self.open) if not self.nodes[i].folded[p]], np.int64)
         leaves = np.array(self.open, np.int64)[roots]
         player, first, count, children, row = self.next_links
-        for q in range(n):
-            self._match_next(q)
         for k in runs:
             for q in range(n):
                 if q != p or train:
-                    _reach_next(self.next_parent[q], self.next_sigma[q], self.group[q][k], self.reach[q], self.sizes[q])
-            on = self._on(p, base)
+                    _reach_next(self.next_parent[q], self.next_sigma[q], self.group[q][k], reach[q], self.sizes[q])
+            on = self._on(p, base, reach)
             for q in range(n):
                 if q != p:
-                    at = slice(base[q], base[q] + len(self.reach[q]))
+                    at = slice(base[q], base[q] + len(reach[q]))
                     _against(*self.orders[k][p], self.c1[p], self.c2[p], *self.orders[k][q], self.c1[q], self.c2[q],
-                             self.same[p][q], self.reach[q], on[at], mass[at], wins[at], ties[at], self.spare)
+                             self.same[p][q], reach[q], on[at], mass[at], wins[at], ties[at], spare)
             _showdowns(self.closed, self.seq_at, n, p, *self.closed_layers, mass, wins, ties, base, on, shows)
             _flat(self.next_ends[p], self.next_seq, n, p, self.next_won[p], mass, base, on, after)
             _showdowns(self.next_shows[p], self.next_seq, n, p, *self.next_layers[p], mass, wins, ties, base, on, after)
             _back_next(self.next_mine[p], player, first, count, children, row, self.next_seq, p, self.next_sigma[p],
-                       self.group[p][k], self.ranges[p] * self.live[p][k], self.reach[p], after, regrets, sums, train)
+                       self.group[p][k], self.ranges[p] * self.live[p][k], reach[p], after, regrets, sums, train)
             shows[leaves] += after[self.next_roots[roots]]
-        self._pay(p, runs, shows, on, base, mass, wins, ties)
-        if train:
-            self._update = regrets, sums
-        return values
+        return shows, regrets, sums
 
     def _train(self, p: int, runs, weight: float, discount: float) -> None:
         values = self._sweep(p, runs, train=True)

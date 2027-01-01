@@ -155,7 +155,7 @@ def build_tree(paid, stacks, dead: float, to_act: int, sizing: MultiSizing, big_
     return nodes, trail
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _played(reach, on):
     """Mark the sequences that some hand takes; whatever follows the others is worth nothing.
 
@@ -167,7 +167,7 @@ def _played(reach, on):
         on[s] = total > 0
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2o, same, reach, on, mass, wins, ties, work):
     """For every hand and every opponent sequence (rows of ``reach``) that is ``on``: the weight it can face, beat and tie.
 
@@ -236,7 +236,7 @@ def _against(order_p, rank_p, live_p, c1p, c2p, order_o, rank_o, live_o, c1o, c2
                 mass[ids[s], h], wins[ids[s], h], ties[ids[s], h] = out[0, h, s], out[1, h, s], out[2, h, s]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _faced(node, seq_at, players, p, base, on):
     """Whether every opponent of ``p`` really plays to this node."""
     for q in range(players):
@@ -245,7 +245,7 @@ def _faced(node, seq_at, players, p, base, on):
     return True
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _showdowns(ends, seq_at, players, p, layer_start, layer_amount, layer_mask, mass, wins, ties, base, on, values):
     """Add every showdown's winnings (``base`` + sequence picks an opponent's row of ``mass``/``wins``/``ties``)."""
     hands = values.shape[1]
@@ -284,7 +284,7 @@ def _showdowns(ends, seq_at, players, p, layer_start, layer_amount, layer_mask, 
                     values[node, h] += share * c[k, h]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _flat(ends, seq_at, players, p, gain, mass, base, on, values):
     """``values[end] = gain[end] *`` the weight of all opponents together."""
     hands = values.shape[1]
@@ -302,7 +302,7 @@ def _flat(ends, seq_at, players, p, gain, mass, base, on, values):
                     values[node, h] *= mass[s, h]
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True, fastmath=True, nogil=True)
 def _reaches(parent, sigma, reach):
     """Reach of one player's hands per own sequence: its parent sequence times the action's probability."""
     for s in range(1, reach.shape[0]):
@@ -486,12 +486,12 @@ class MultiwaySolver:
         self._pay(p, runs, shows, on, base, mass, wins, ties)
         return values
 
-    def _on(self, p: int, base) -> np.ndarray:
+    def _on(self, p: int, base, reach=None) -> np.ndarray:
         """Which of the opponents' sequences are played at all."""
-        on = np.zeros(len(self.work[p][0]), np.bool_)
+        on, reach = np.zeros(len(self.work[p][0]), np.bool_), reach or self.reach
         for q in range(self.players):
             if q != p:
-                _played(self.reach[q], on[base[q]:base[q] + len(self.reach[q])])
+                _played(reach[q], on[base[q]:base[q] + len(reach[q])])
         return on
 
     def _pay(self, p: int, runs, shows, on, base, mass, wins, ties) -> None:
