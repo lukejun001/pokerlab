@@ -145,6 +145,7 @@ class GTOStrategy(Strategy):
         gate: float = 1.0,
         count_rake: bool = True,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
+        thorough: bool = False,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -161,6 +162,11 @@ class GTOStrategy(Strategy):
         self.river_cards = river_cards
         self.lookahead_iterations = lookahead_iterations  # far costlier per iteration than one street
         self.river_iterations = river_iterations  # cheap: 0.2 s, and under 0.1% of the pot from settled
+        # ``thorough``: take the time a real game leaves. Turns expect our whole river menu and turns and rivers are solved for longer, for
+        # about eight times the work on the turn and three on the river. Best with a few cores (``solver.cores``).
+        self.river_menu = self.sizing if thorough else None  # None: the small one of ``solver.lookahead``
+        if thorough:
+            self.lookahead_iterations, self.river_iterations = max(lookahead_iterations, 300), max(river_iterations, 1000)
         # Without ``deep_flop``: flop leaves valued by the learned model (solver.leafmodel) instead of equity.
         self.leaf_model = default_model() if flop_model else None
         if flop_model and self.leaf_model is None:
@@ -738,7 +744,7 @@ class GTOStrategy(Strategy):
             locks=locks if locks is not None else self._locks(to_act),
             lookahead=turn, river_cards=self.river_cards, leaf_model=self.leaf_model, deep=flop[:2] if flop else None,
             keep=(self.post_player[self.me], self._own) if self._own is not None else None,
-            others=bool(flop or turn), gate=gate, rake=state.get("rake", NO_RAKE),
+            others=bool(flop or turn), gate=gate, rake=state.get("rake", NO_RAKE), river_sizing=self.river_menu if turn else None,
         )
 
     def _locks(self, to_act: int):

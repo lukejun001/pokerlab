@@ -85,6 +85,28 @@ def test_gto_with_turn_lookahead_plays_whole_hands():
     assert strategy.stats["solves"] > 0
 
 
+@pytest.mark.parametrize("spec, seats", [("gto", 2), ("exploit", 2), ("adaptive", 6)])
+def test_thorough_turns_expect_the_whole_river_menu(spec, seats, monkeypatch):
+    from pokerlab.simulation.batch import run_batch
+    from pokerlab.solver.street import Sizing
+    from pokerlab.strategies import gto
+
+    asked, solve = {}, gto.solve_spot
+
+    def quick(board, *args, iterations, **more):
+        asked[len(board)] = iterations, more["river_sizing"]
+        return solve(board, *args, iterations=3, **{**more, "river_cards": 2})
+
+    monkeypatch.setattr(gto, "solve_spot", quick)
+    for thorough in (True, False):
+        asked.clear()
+        lineup = [{"type": "Experimental", "id": "Hero", "params": {"strategy": f"{spec}?thorough={str(thorough).lower()}&deep_flop=null&flop_model=false{'&multiway=0' if seats > 2 else ''}"}},
+                  *({"type": "CallingStation" if seats == 2 else "TAG", "id": f"V{i}"} for i in range(seats - 1))]
+        result = run_batch(SimulationConfig(name="t", hands=12 if seats == 2 else 60, seed=5, players=seats, strict=True, lineup=lineup), progress=False)
+        assert not result.diagnostics["Hero"].get("fallback_hands")
+        assert asked[4] == ((300, Sizing()) if thorough else (100, None)) and asked[5] == ((1000 if thorough else 300), None)
+
+
 def test_strategy_specs_carry_parameters():
     from pokerlab.strategies.base import load_strategy, parse_spec
 
