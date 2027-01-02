@@ -1,0 +1,7 @@
+24 spots, percent of the pot
+  now: one bet                      6.22 +- 1.05      0.3s (1.0x)
+  bet, raise, all-in to 3 pots      4.83 +- 0.99      0.3s (1.0x)   better than the first by +1.40 +- 0.18
+  a bet and a raise                 5.07 +- 0.99      0.2s (0.9x)   better than the first by +1.16 +- 0.26
+  one bet, all-in to 3 pots         5.93 +- 1.05      0.2s (0.8x)   better than the first by +0.29 +- 0.10
+  now, 120 iterations               5.89 +- 1.03      0.4s (1.4x)   better than the first by +0.33 +- 0.11
+candidate: bet, raise, all-in to 3 pots

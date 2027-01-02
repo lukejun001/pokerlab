@@ -1,0 +1,6 @@
+yardstick gap 0.23, 267s
+now: one bet: 4.66 (0.4s), 536s
+bet, raise, all-in to 3 pots: 2.78 (0.5s), 801s
+a bet and a raise: 3.05 (0.5s), 1121s
+one bet, all-in to 3 pots: 3.88 (0.4s), 1597s
+now, 120 iterations: 3.06 (0.5s), 2040s
