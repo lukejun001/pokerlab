@@ -22,6 +22,7 @@ import json
 import random
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -109,8 +110,9 @@ def _hand_log_entry(result: HandResult, names: dict[int, str]) -> dict:
 
 
 def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_count: int,
-              log_dir: str | None = None) -> ChunkResult:
-    """Play one chunk; in duplicate mode, play its deals once per seat rotation."""
+              log_dir: str | None = None, tick: Callable[[int], None] | None = None) -> ChunkResult:
+    """Play one chunk; in duplicate mode, play its deals once per seat rotation. Before every hand ``tick`` hears
+    how many of the chunk's hands are done."""
     started = time.perf_counter()
     bb = config.big_blind
     stats = StatsCollector(big_blind=bb)
@@ -118,7 +120,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
     diagnostics: dict[str, dict[str, float]] = {}
     if not config.duplicate:
         names = _play_lineup(config, chunk_index, hand_start, hand_count, seat_lineup(config, chunk_index),
-                             stats, profiles, log_dir, f"{chunk_index:05d}", None, diagnostics)
+                             stats, profiles, log_dir, f"{chunk_index:05d}", None, diagnostics, tick)
     else:
         # Every agent plays every seat of every deal; a deal's per-agent result,
         # averaged over its rotations, is the unit for the standard error.
@@ -128,7 +130,7 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
         for rotation in range(n):
             played = _play_lineup(config, chunk_index, hand_start, hand_count,
                                   seat_lineup(config, chunk_index, rotation), stats, profiles, log_dir,
-                                  f"{chunk_index:05d}_r{rotation}", deal_nets, diagnostics)
+                                  f"{chunk_index:05d}_r{rotation}", deal_nets, diagnostics, tick)
             names = names or played
         for nets in deal_nets.values():
             for agent_id, results in nets.items():
@@ -150,7 +152,8 @@ def run_chunk(config: SimulationConfig, chunk_index: int, hand_start: int, hand_
 def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, hand_count: int,
                  lineup: list[dict], stats: StatsCollector, profiles: ProfileSet | None,
                  log_dir: str | None, tag: str, deal_nets: dict | None,
-                 diagnostics: dict[str, dict[str, float]] | None = None) -> dict[int, str]:
+                 diagnostics: dict[str, dict[str, float]] | None = None,
+                 tick: Callable[[int], None] | None = None) -> dict[int, str]:
     """Play hands ``hand_start..`` with one seating; returns seat -> agent id."""
     game = config.game_info()
     rake_function = make_rake_function(config.rake_config())
@@ -184,6 +187,8 @@ def _play_lineup(config: SimulationConfig, chunk_index: int, hand_start: int, ha
 
     try:
         for hand_id in range(hand_start, hand_start + hand_count):
+            if tick:
+                tick(stats.table.hands)
             if continuous:
                 if config.rebuy_enabled:
                     for seat in range(n):

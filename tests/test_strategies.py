@@ -118,16 +118,16 @@ def test_thorough_flops_see_every_turn_card(monkeypatch):
         return solve(board, *args, iterations=3, deep=deep and (2, 1), planned=planned, **more)
 
     monkeypatch.setattr(gto, "solve_spot", quick)
-    both = {"thorough": True, "turn_gate": True}
-    for spec, want in ((both, (49, 2, 150, True)), ({"thorough": True}, (16, 2, 60, False)), ({**both, "gate": 0.0}, (16, 2, 60, False)),
-                       ({"turn_gate": True}, (16, 2, 60, False)), ({**both, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
+    long = {"thorough": True}
+    for spec, want in ((long, (49, 2, 150, True)), ({**long, "turn_gate": False}, (16, 2, 60, False)), ({**long, "gate": 0.0}, (16, 2, 60, False)),
+                       ({}, (16, 2, 60, False)), ({**long, "deep_flop": [49, 3, 200]}, (49, 3, 200, True))):
         asked.clear()
         heads_up("gto", "CallingStation", 4, **{"deep_flop": [16, 2, 60], "turn_lookahead": False, "postflop_iterations": 5, **spec})
         assert asked and set(asked) == {want}
 
 
 def test_turns_are_solved_with_the_hands_that_should_not_be_there(monkeypatch):
-    """With ``turn_gate`` the gate comes from the flop solution, after an unusual bet from the turn solution before it, and the river
+    """With ``thorough`` the gate comes from the flop solution, after an unusual bet from the turn solution before it, and the river
     lets in what came through it."""
     from pokerlab.engine.actions import Action, ActionType
     from pokerlab.solver import gate
