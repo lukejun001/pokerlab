@@ -489,6 +489,27 @@ def test_threads_do_not_change_a_deep_flop():
         assert np.array_equal(solvers[0].regrets[node], solvers[1].regrets[node])
 
 
+def test_river_trees_give_the_same_numbers_in_any_groups(monkeypatch):
+    from pokerlab.solver import cores, lookahead
+    from pokerlab.solver.deepflop import DeepFlopSolver
+
+    tree, reach, combos, board, stacks = _flop_spot()
+    turn, turn_reach, payoffs, turn_combos, turn_board, behind = _turn_spot()
+    flops, turns = [], []
+    for group in (1000, 8, 3, 1):
+        monkeypatch.setattr(lookahead, "GROUP", group)
+        cores.scratch(1)[:] = np.nan  # nothing may depend on what the work memory held before
+        flops.append(DeepFlopSolver(tree, reach, ComboPayoffs(combos[0], combos[1], board, 200), combos, board, stacks, 3, 2))
+        turns.append(lookahead.LookaheadSolver(turn, turn_reach, payoffs, turn_combos, turn_board, behind, river_cards=5))
+        for solver in (flops[-1], turns[-1]):
+            solver.iterate(5)
+    for solvers in (flops, turns):
+        worth = [s.best_response_values() for s in solvers]
+        for s, w in zip(solvers[1:], worth[1:]):
+            assert np.array_equal(w, worth[0])
+            assert all(np.array_equal(s.regrets[node], solvers[0].regrets[node]) for node in s.regrets)
+
+
 def test_threads_do_not_change_a_turn():
     from pokerlab.solver.cores import use_threads
     from pokerlab.solver.lookahead import LookaheadSolver

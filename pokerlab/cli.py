@@ -321,7 +321,7 @@ def live_threads() -> None:
     """One table with people waiting: let a solve use a few of the processor's cores."""
     from pokerlab.solver.cores import use_threads
 
-    use_threads(max(1, min(4, (os.cpu_count() or 1) // 3)))
+    use_threads(max(1, min(6, (os.cpu_count() or 1) // 3)))
 
 
 def cmd_table(args: argparse.Namespace) -> int:

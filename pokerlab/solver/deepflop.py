@@ -24,7 +24,7 @@ import numpy as np
 
 from pokerlab.solver import compiled as ck
 from pokerlab.solver import cores
-from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, check_down, river_sample
+from pokerlab.solver.lookahead import _C1, _C2, DTYPE, RiverCards, RiverTrees, check_down, river_sample
 from pokerlab.solver.postflop import ComboPayoffs
 from pokerlab.solver.street import LEAF, BulkSolver, FlatTree, Sizing, StreetTree, build_street
 
@@ -81,14 +81,12 @@ class _Turn:
                               river_sizing, trees[0].big_blind, rake=trees[0].rake) for i in self.open]
         self.river = RiverCards(combos, board, river_sample(board, rivers))
         self.adjust = check_down(self.river, self.payoffs) if even else None
-        self.sub = sub = FlatTree(after) if after else None
+        self.sub = sub = RiverTrees(after) if after else None
         hands = [len(c) for c in combos]
         self.regrets = tuple(np.zeros((f.rows[p], hands[p]), DTYPE) for p in (0, 1))
         self.sums, self.sigma = (tuple(np.zeros_like(r) for r in self.regrets) for _ in range(2))
         self.reach, self.values = (tuple(np.zeros((len(f), n), DTYPE) for n in hands) for _ in range(2))
         if sub:
-            shows, folds = np.flatnonzero(sub.kind == ck.LEAF_KIND), np.flatnonzero(sub.kind == ck.FOLD_KIND)
-            self.terms, self.shows = np.concatenate([shows, folds]), len(shows)
             self.sub_regrets = tuple(np.zeros((len(self.river.count[0]), sub.rows[p], hands[p]), DTYPE) for p in (0, 1))
             self.sub_sums = tuple(np.zeros_like(r) for r in self.sub_regrets)
 
@@ -107,12 +105,8 @@ class _Turn:
         if last > first:
             out[:, first:last] += (self.payoffs.ev[p] @ reach[:, first:last]) * f.won[self.all_in].astype(DTYPE)
         if self.sub:
-            sub, r = self.sub, self.river
-            out[:, last:] += (ck.river_pass(
-                *sub.links, sub.folder, sub.won, sub.bets[:, p].copy(), sub.roots, self.terms, self.shows, p, mode,
-                weight, discount, r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o],
-                r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p], reach_p[self.open], reach_o[self.open],
-                self.sub_regrets[p], self.sub_regrets[o], self.sub_sums[p], self.sub_sums[o]) * r.weight[p]).T
+            out[:, last:] += (self.sub.sweep(p, mode, (weight, discount), self.river, reach_p[self.open], reach_o[self.open],
+                                             self.sub_regrets, self.sub_sums) * self.river.weight[p]).T
             if self.adjust:
                 out[:, last:] += (self.adjust[p] @ reach[:, last:]) * f.won[self.open].astype(DTYPE)
         values[self.ends] = out.T

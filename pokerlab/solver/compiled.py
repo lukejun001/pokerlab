@@ -348,11 +348,11 @@ def leaf_network(equity, by_hand, by_leaf, w_equity, w2, b2, w3, b3, out):
 def _river_card(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
                 weight, discount, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
                 regrets_p, regrets_o, sums_p, sums_o, work, out):
-    """One river card: all subtrees at once, hands listed weakest to strongest (``live_*`` map to turn hands)."""
+    """One river card: some subtrees at once, hands listed weakest to strongest (``live_*`` map to turn hands)."""
     n_p, n_o, nodes = len(live_p), len(live_o), len(kind)
     dtype = regrets_p.dtype
     t_n = len(term)
-    # Carve this card's arrays out of one reused buffer (fresh pages every card cost more than the math).
+    # Carve the arrays out of one reused buffer (fresh pages every time cost more than the math).
     sizes = np.array([regrets_p.shape[0] * n_p, regrets_o.shape[0] * n_o, nodes * n_p, nodes * n_o, nodes * n_p,
                       n_o * t_n, n_p * t_n, n_p * n_show])
     at = np.zeros(len(sizes) + 1, np.int64)
@@ -411,22 +411,21 @@ def _river_card(kind, player, child_start, n_act, children, row, folder, pots, b
 
 
 @njit(cache=True, nogil=True)
-def _work_size(nodes, rows_p, rows_o, terms, n_p, n_o):
-    return (rows_p + 2 * nodes + 2 * terms) * n_p + (rows_o + nodes + terms) * n_o
+def river_pass(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, trees, nodes, terms, n_show,
+               rows, p, mode, weight, discount, count_p, count_o, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same,
+               reach_p, reach_o, regrets_p, regrets_o, sums_p, sums_o, work):
+    """Turn-leaf values for ``p`` summed over river cards, ``(leaves, turn hands)``.
 
-
-@njit(cache=True, nogil=True)
-def river_pass(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p, mode,
-               weight, discount, count_p, count_o, live_p, live_o, rank_p, rank_o, c1p, c2p, c1o, c2o, same, reach_p, reach_o,
-               regrets_p, regrets_o, sums_p, sums_o):
-    """Turn-leaf values for ``p`` summed over river cards, ``(leaves, turn hands)``."""
+    Group by group of subtrees: ``trees``, ``nodes`` and ``terms`` say where each group begins (and the last one ends), ``rows`` the
+    same for either player's action rows, and node ids and rows count from there (``lookahead.RiverTrees``)."""
     out = np.zeros((len(roots), reach_p.shape[1]), np.float64)
-    work = np.empty(_work_size(len(kind), regrets_p.shape[1], regrets_o.shape[1], len(term), reach_p.shape[1],
-                               reach_o.shape[1]), regrets_p.dtype)
     for k in range(len(count_p)):
         a, b = count_p[k], count_o[k]
-        _river_card(kind, player, child_start, n_act, children, row, folder, pots, bets_p, roots, term, n_show, p,
-                    mode, weight, discount, live_p[k, :a], live_o[k, :b], rank_p[k, :a], rank_o[k, :b], c1p[k, :a], c2p[k, :a],
-                    c1o[k, :b], c2o[k, :b], same[k, :a], reach_p, reach_o, regrets_p[k], regrets_o[k], sums_p[k],
-                    sums_o[k], work, out)
+        for g in range(len(n_show)):
+            t, n, e = slice(trees[g], trees[g + 1]), slice(nodes[g], nodes[g + 1]), slice(terms[g], terms[g + 1])
+            mine, theirs = slice(rows[p, g], rows[p, g + 1]), slice(rows[1 - p, g], rows[1 - p, g + 1])
+            _river_card(kind[n], player[n], child_start[n], n_act[n], children, row[n], folder[n], pots[n], bets_p[n], roots[t],
+                        term[e], n_show[g], p, mode, weight, discount, live_p[k, :a], live_o[k, :b], rank_p[k, :a], rank_o[k, :b],
+                        c1p[k, :a], c2p[k, :a], c1o[k, :b], c2o[k, :b], same[k, :a], reach_p[t], reach_o[t], regrets_p[k, mine],
+                        regrets_o[k, theirs], sums_p[k, mine], sums_o[k, theirs], work, out[t])
     return out

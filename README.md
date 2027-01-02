@@ -500,9 +500,11 @@ compiles them, then they are cached). With full preflop ranges and 100
 iterations a solve takes about 0.6 s on the flop and on the turn and 0.1 s on
 the river with equity leaves (one core; real ranges are narrower). The two
 defaults cost more: the flop model makes a flop solve three to four times
-slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes 3 to 11 s;
-`table` and `pokerth` share it out over up to four cores, which about halves that, and turns
-likewise (`solver/cores.py`), also with three or four players (a turn with three: 6 s on one core, 4 s on two). Use
+slower, and the turn with its river takes 4 to 5 s at full ranges. A deep flop takes about half of the
+3 to 11 s it once did, since its river trees are done eight at a time, which fits into the processor's cache;
+`table` and `pokerth` share it out over up to six cores (a third of the processor's at most), and turns
+likewise (`solver/cores.py`), also with three or four players (a turn with three: 6 s on one core, 4 s on two).
+Six cores solve a deep flop 3.4 times as fast as one and a turn 2.8 times, eight hardly faster than that. Use
 `gto?deep_flop=null&turn_lookahead=false&flop_model=false` for quick runs. Preflop solutions
 are solved once per process and cached.
 
@@ -1064,7 +1066,7 @@ played, with the gate, in percent of the pot (one standard error, 12 river cards
 
 Better by 0.86 +/- 0.16 on the new spots, and on every one of the 36. The yardstick itself is 0.15 away from settled, so not
 much of the 0.49 is left to find this way. With all 48 river cards, as at the table, a solve takes about four times as long as
-in this test, so this is for play with a few cores (`solver/cores.py`; `table` and `pokerth` use up to four), not for simulations. The flop
+in this test, so this is for play with a few cores (`solver/cores.py`; `table` and `pokerth` use up to six), not for simulations. The flop
 comes further down.
 
 Pots with three or four players are solved by another solver (`solver/ahead.py`), which expected no raise on the
