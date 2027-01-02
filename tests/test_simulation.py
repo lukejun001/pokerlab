@@ -294,3 +294,30 @@ def test_a_job_runs_offline_work_only(tmp_path, capsys):
             check({"steps": [step]})
     with pytest.raises(ValueError):
         check({"steps": [["part", "1/1"]], "show": ["C:/secret.json"]})
+
+
+def test_progress_within_a_chunk_changes_nothing(capsys, monkeypatch):
+    """One chunk can take an hour where bots solve: a log hears from it before it is done."""
+    from pokerlab.simulation import batch
+
+    config = small(hands=12, chunk_size=12, duplicate=True)
+    quiet = batch.run_batch(config, progress=False)
+    assert not capsys.readouterr().err
+    monkeypatch.setattr(batch, "LOG_EVERY", -1.0)  # a line before every hand
+    told = batch.run_batch(config, progress=True)
+    total = 12 * config.players
+    done = [int(line.split("/")[0]) for line in capsys.readouterr().err.splitlines() if "/s" in line]
+    assert done == list(range(1, total + 1))
+    assert summaries(told) == summaries(quiet)
+
+
+def test_progress_with_two_workers_counts_every_hand_once(capsys, monkeypatch):
+    from pokerlab.simulation import batch
+
+    config = small(hands=40, chunk_size=10, duplicate=True, workers=2)
+    monkeypatch.setattr(batch, "LOG_EVERY", 0.02)
+    told = batch.run_batch(config, progress=True)
+    total = 40 * config.players
+    done = [int(line.split("/")[0]) for line in capsys.readouterr().err.splitlines() if "/s" in line]
+    assert done == sorted(done) and done[-1] == total
+    assert summaries(told) == summaries(batch.run_batch(small(hands=40, chunk_size=10, duplicate=True), progress=False))

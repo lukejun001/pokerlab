@@ -544,7 +544,8 @@ def main(argv: list[str] | None = None) -> int:
     att.add_argument("--chunk-size", type=int, default=100, help="deals after which everyone's memory is cleared")
     att.add_argument("--workers", type=int, default=0)
     att.add_argument("--seed", type=int, default=2028)
-    att.add_argument("--progress", action="store_true", help="show hands done and ETA")
+    att.add_argument("--progress", action=argparse.BooleanOptionalAction, default=True,
+                     help="show hands done and ETA (an attack can take many hours)")
     att.add_argument("--out", help="results JSON, saved after every attack")
     att.set_defaults(func=cmd_attack)
 
