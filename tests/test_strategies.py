@@ -383,7 +383,7 @@ def test_exploit_learns_and_locks_at_a_full_table():
     assert s.stats["multiway_solved_hands"] > 0 and s.stats["locked_solves"] > 0
 
 
-@pytest.mark.parametrize("stack, solved", [(100, True), (10, True), (400, False)])
+@pytest.mark.parametrize("stack, solved", [(100, True), (10, True), (400, True), (900, True)])
 def test_exploit_plays_the_blueprint_at_six_handed_tables(stack, solved):
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
@@ -412,7 +412,7 @@ def test_only_exploit_solves_pots_with_three_or_four_players_unasked(spec, stree
 
 
 @pytest.mark.parametrize("stacks, solved", [
-    ([100] * 6, 100), ([25] * 6, 20), ([45] * 6, 45), ([33] * 6, 45), ([65] * 6, 45), ([180] * 6, 200), ([9] * 6, 10), ([4] * 6, 10), ([400] * 6, None),
+    ([100] * 6, 100), ([25] * 6, 20), ([45] * 6, 45), ([33] * 6, 45), ([65] * 6, 45), ([180] * 6, 200), ([9] * 6, 10), ([4] * 6, 10), ([400] * 6, 200), ([1000] * 6, 200),
     ([9, 100, 100, 100, 100, 100], 10),  # we are short
     ([100, 9, 100, 100, 100, 100], 100),  # one short player among deep ones still to act
     ([100, 9, 9, 9, 9, 9], 10),  # we cover everyone
@@ -431,6 +431,34 @@ def test_blueprint_is_chosen_by_the_effective_stack(stacks, solved):
               game=game, rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random("depth"), hand_id=1, strict=True)
     near, depth = seen[0]  # under the gun, first to act
     assert (depth if near else None) == solved
+
+
+@pytest.mark.parametrize("depth", [200, 800])
+def test_very_deep_stacks_never_go_in_because_a_shallower_strategy_would(depth):
+    """Against raise after raise the stored strategy ends all-in at 200bb; 800bb deep it raises by a normal amount instead."""
+    from pokerlab.agents.heuristics import check_or_call, raise_to
+    from pokerlab.engine.actions import ActionType
+
+    config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None}, lineup=[{"type": "TAG"}] * 2)
+    game, seen = config.game_info(), []
+    strategy = create_agent("Experimental", "Hero", 3, {"strategy": "blueprint"}).strategy
+
+    class Raiser(type(create_agent("CallingStation", "x", 0))):
+        def act(self, obs):
+            level = max(obs.bets)
+            strategy._near_solved_depth(obs)
+            assert strategy.deeper == (depth > 340) and strategy.blueprint.spec["stack"] == 200
+            stored = strategy.stats["blueprint preflop"]
+            action = strategy._blueprint_action(obs)
+            if strategy.stats["blueprint preflop"] > stored and action.type is ActionType.RAISE:  # not solved at the table
+                seen.append((action.amount, level, obs.max_raise_to))
+            return raise_to(obs, 3 * level) if obs.can(ActionType.RAISE) and len(obs.history) < 4 else check_or_call(obs)
+
+    for hand in range(25):
+        play_hand(agents={s: Raiser(f"r{s}", s) for s in range(6)}, seats=list(range(6)), button_seat=hand % 6, stacks=dict.fromkeys(range(6), depth * game.big_blind),
+                  game=game, rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random(f"deep-{hand}"), hand_id=hand, strict=True)
+    shoved = [a for a in seen if a[0] >= a[2]]
+    assert seen and (depth == 200 or not shoved)
 
 
 def test_raked_tables_use_a_blueprint_trained_with_rake(tmp_path, monkeypatch):

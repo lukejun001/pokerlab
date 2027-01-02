@@ -8,9 +8,9 @@ played by ``EquityStrategy``, and ``stats`` counts why.
 
 There is a blueprint for each of several stack depths (``data/blueprint_*``).
 Every decision uses the one nearest to the effective stack: the smaller of ours
-and the deepest one against us in the pot. Hands far from
-every solved depth are left to ``EquityStrategy``. With ``path`` only that file
-is used. Files named ``blueprint_DEPTH_rake`` were trained with rake and are preferred at tables that take a similar one.
+and the deepest one against us in the pot. Above every solved depth the deepest one plays, but where it goes
+all-in we raise by a normal amount (``DEEPER``); from then on the hand is solved with the real stacks. With ``path`` only that
+file is used, and hands far from its depth are left to ``EquityStrategy``. Files named ``blueprint_DEPTH_rake`` were trained with rake and are preferred at tables that take a similar one.
 
 A preflop raise far from every solved size (``SIMILAR``) is not translated: the
 hand is solved again from that raise on with the real sizes and stacks
@@ -98,6 +98,7 @@ class Blueprint:
         return float((self.tree.to[edge] - level) / (paid.sum() + level - paid[self.tree.player[node]]))
 
 
+DEEPER = 2.3  # a raise before the flop in place of an all-in of much less than we have: so many times the last one, as between solved raises
 SIMILAR = 1.6  # a raise this many times bigger or smaller than the solved one is not answered like it
 DATA = Path(__file__).parent.parent / "solver" / "data"
 DEFAULT = DATA / "blueprint_100.npz"
@@ -289,6 +290,7 @@ class BlueprintStrategy(Strategy):
         super().__init__(seed)
         self.fixed = path is not None
         self.blueprint = load_blueprint(str(path or DEFAULT))  # the one for the current decision
+        self.deeper = False  # are the stacks much deeper than anything that was solved?
         self.min_probability = min_probability  # rarer actions are mostly training noise
         self.postflop = postflop
         self.fallback = EquityStrategy(seed=seed)
@@ -343,8 +345,9 @@ class BlueprintStrategy(Strategy):
             packaged = library(self.count_rake and takes_rake(obs))
             self.blueprint = load_blueprint(packaged[min(packaged, key=lambda d: abs(np.log(d / depth)))])
         solved = self.blueprint.spec["stack"]
+        self.deeper = not self.fixed and depth / solved >= 1.7
         # Below about ten big blinds the game is all-in or fold, and the shallowest blueprint still plays it.
-        return 0.6 < depth / solved < 1.7 or not self.fixed and depth < solved <= 12
+        return 0.6 < depth / solved < 1.7 or self.deeper or not self.fixed and depth < solved <= 12
 
     def _plan(self, obs: Observation, line: Line) -> Plan | None:
         """The hand solved with its real preflop sizes, if a raise in it calls for that."""
@@ -554,6 +557,8 @@ class BlueprintStrategy(Strategy):
             if kind == CALL or not (obs.can(ActionType.RAISE) or obs.can(ActionType.BET)):
                 return check_or_call(obs)
             if tree.to[edge] >= self.blueprint.spec["stack"]:
+                if self.deeper:  # its whole stack is only a part of ours
+                    return raise_to(obs, DEEPER * max(obs.bets)) if obs.street == Street.PREFLOP else bet_pot_fraction(obs, 1.0)
                 return all_in(obs)
             return bet_pot_fraction(obs, self.blueprint.fraction(line.node, edge))
 
