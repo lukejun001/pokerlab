@@ -146,7 +146,7 @@ class GTOStrategy(Strategy):
         count_rake: bool = True,
         deep_flop: tuple[int, int, int] | None = (16, 2, 60),
         thorough: bool = False,
-        turn_gate: bool = False,
+        turn_gate: bool = True,
     ) -> None:
         super().__init__(seed)
         self.postflop_iterations = postflop_iterations
@@ -175,8 +175,8 @@ class GTOStrategy(Strategy):
         # Flops solved with the turn and river played out (solver.deepflop): (turn cards, rivers for
         # each, iterations). Two to eight seconds of one core for a decision instead of one or two.
         self.deep_flop = tuple(deep_flop) if deep_flop else None
-        # With ``thorough`` and ``turn_gate``: flops see every turn card and are solved longer (7.5 times the work), and turns also meet the hands
-        # the flop should have sorted out. Only together: cleaner flop ranges taken for granted on the turn cost more than they win.
+        # With ``thorough``, unless ``turn_gate`` is off: flops see every turn card and are solved longer (7.5 times the work), and turns also meet
+        # the hands the flop should have sorted out. Only together: cleaner flop ranges taken for granted on the turn win nothing over a whole hand.
         self.long_flop = self.turn_gate = bool(thorough and deep_flop and turn_gate and gate)
         if self.long_flop:
             self.deep_flop = tuple(max(a, b) for a, b in zip(deep_flop, (49, 2, 150)))

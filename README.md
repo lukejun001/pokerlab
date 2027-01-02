@@ -1098,36 +1098,50 @@ Better by 0.77 +/- 0.13 on the new spots, more than the two standard errors aske
 out because the yardstick itself had not settled there; all four point the same way. Unlike on the turn, it is the all-in that matters
 here and not the river raise: the turn is the next street, and a shove is what punishes a loose flop bet or call most.
 
-**Thinking longer on the flop.** The default looks at 16 of the 49 turn cards, with two rivers each, for 60 rounds. `thorough=true&turn_gate=true`
+**Thinking longer on the flop.** The default looks at 16 of the 49 turn cards, with two rivers each, for 60 rounds. `thorough=true`
 looks at all 49 for 150 rounds, and later rounds count more. The same question and yardstick, on new spots again (`results/final_gto`, rule fixed first):
 
 | flop solve | 12 spots to choose | 16 new ones to confirm | time |
 |---|---|---|---|
 | 16 turn cards, 60 rounds (the default) | 1.94 +/- 0.28 | 1.62 +/- 0.18 | 1 |
 | 32 turn cards, 150 rounds | 1.07 +/- 0.18 | | 5.0 |
-| **49 turn cards, 150 rounds (`thorough=true&turn_gate=true`)** | 0.97 +/- 0.18 | **0.91 +/- 0.14** | 7.5 |
+| **49 turn cards, 150 rounds (`thorough=true`)** | 0.97 +/- 0.18 | **0.91 +/- 0.14** | 7.5 |
 | that, with the whole betting menu on turn and river | 0.85 +/- 0.16 | | 20 |
 
 Better by 0.71 +/- 0.10 on the new spots, and on every one of the 28. A solve took about 40 seconds of one core instead of 5. This is the flop
 play alone: the step to the turn, next, and the turn and river play come on top of it.
 
 And that step gets worse. A flop solved longer leaves cleaner ranges: a hand that always bets is then missing altogether after a
-check, and a turn solve that takes the ranges for granted can be fooled with it. On the first two spots on which a whole hand was
-measured (flop, turn and river as played) this cost more than the better flop play won. So `thorough=true` alone keeps
-the default flops. With `turn_gate=true` they are solved longer and the turn also meets the hands that should not be there, as the river
-does (`solver/gate.py`): a hand may come along if the turn pays it more than the flop solution did.
+check, and a turn solve that takes the ranges for granted can be fooled with it. So with `thorough=true` the turn also meets the
+hands that should not be there, as the river does (`solver/gate.py`): a hand may come along if the turn pays it more than the flop
+solution did. `turn_gate=false` switches both off, the longer flops and the gate on the turn.
 
 Measured on 32 new spots after choosing on 12 others, with the longer flop solve, both seats: what a player who knows all our answers wins on the
 flop, the step and the turn is 3.11 +/- 0.34% of the pot with the ranges taken for granted and 2.24 +/- 0.19% with the gate. Better by 0.88 +/- 0.26,
-on 23 of the 32, median 0.23: mostly a protection against the bad spots. Off by default until whole hands, rivers solved afresh, say the same.
+on 23 of the 32, median 0.23: mostly a protection against the bad spots.
 
-The step from the flop to the turn takes the ranges for granted too. There it costs less: 1.8 +/- 0.5%
+**A whole hand from the flop on.** Flop, turn and river one after the other, every later street solved afresh as at the table, heads-up, on 24
+other spots with stacks of 2 to 19 pots (2 turn cards with 3 rivers each, rule fixed first). What a perfect opponent who knows all our
+answers wins, in percent of the pot on the flop, mean of both seats:
+
+| | whole hand | worst spot | time |
+|---|---|---|---|
+| the default | 3.56 +/- 0.48 | 9.0 | 1 |
+| thorough turns and rivers, default flops | 3.35 +/- 0.49 | 8.6 | 3.6 |
+| that and longer flops, no gate on the turn | 3.75 +/- 0.45 | 8.9 | 2.9 |
+| **longer flops and the gate on the turn (`thorough=true`)** | **1.65 +/- 0.25** | 5.2 | 3.9 |
+
+With the gate it is better by 1.71 +/- 0.29 than with the default flops, and on every one of the 24. Longer flops alone won nothing (0.40 +/- 0.26 worse).
+The opponent here knows only 2 turn cards and 6 rivers, which hides part of the step from the flop to the turn, and plays from the flop on with
+ranges both sides know, so this is not how far the whole game is from unbeatable.
+
+In the default the step from the flop to the turn still takes the ranges for granted. With its flops that costs 1.8 +/- 0.5%
 of the pot on the flop, over 6 spots with 24 turn cards (one standard error, `results/flop_to_turn`).
 Nothing tried so far is better. The gate needs to know what a hand was worth on this turn card,
 and the flop solve knows that for 16 of the 49 cards at most, and roughly; with the best guesses
 found it changed nothing (1.9), and playing those guesses themselves was worse (3.4 and 7.9). Allowing for 5% of every
-other hand came out 0.36 +/- 0.24 lower, not enough to change the bot. So the turn is still solved with
-the expected ranges.
+other hand came out 0.36 +/- 0.24 lower, not enough to change the bot. So without `thorough=true` the turn is still
+solved with the expected ranges.
 
 This safety may have a price against weak players, who do not play such tricks: `exploit` with the
 gate minus without it, 3,000 hands each on the same deals with quick solves
