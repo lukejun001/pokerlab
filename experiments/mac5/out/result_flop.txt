@@ -1,0 +1,9 @@
+24 spots, percent of the pot
+  now: 16 turns, 60 iterations      1.68 +- 0.30      5.5s (1.0x)
+  24 turns                          1.41 +- 0.23      8.8s (1.6x)   better than the first by +0.27 +- 0.10
+  120 iterations                    1.48 +- 0.28     11.7s (2.1x)   better than the first by +0.20 +- 0.05
+  32 turns, 1 river                 1.39 +- 0.22      8.8s (1.6x)   better than the first by +0.29 +- 0.12
+  24 turns, 1 river, 90 iterations  1.48 +- 0.27      9.2s (1.7x)   better than the first by +0.20 +- 0.08
+  new weighting                     1.64 +- 0.30      5.5s (1.0x)   better than the first by +0.04 +- 0.02
+  new weighting, 24 turns           1.35 +- 0.24      8.3s (1.5x)   better than the first by +0.32 +- 0.09
+candidate: new weighting, 24 turns

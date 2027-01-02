@@ -1,0 +1,6 @@
+yardstick gap 24.97, 1s
+now: 16 turns, 60 iterations: 50.05 (1.0s), 2s
+24 turns: 50.05 (1.1s), 4s
+yardstick gap 7.64, 0s
+now: one bet: 19.32 (0.2s), 1s
+bet, raise, all-in to 3 pots: 18.05 (0.1s), 1s
