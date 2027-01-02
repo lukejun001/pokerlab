@@ -1,0 +1,166 @@
+{
+ "name": "stored-rake",
+ "configs": [
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0.05,
+    "cap": 150
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "small_blind": 25,
+   "big_blind": 50,
+   "hands": 20000,
+   "chunk_size": 500,
+   "seed": 6800,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "new 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac5/out/rake.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "new 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac5/out/rake.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "new 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac5/out/rake.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "old 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "pokerlab/solver/data/blueprint_100.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "old 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "pokerlab/solver/data/blueprint_100.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "old 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "pokerlab/solver/data/blueprint_100.npz"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0.05,
+    "cap": 150
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "small_blind": 25,
+   "big_blind": 50,
+   "hands": 4000,
+   "chunk_size": 200,
+   "seed": 6500,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac5/out/rake.npz"
+      }
+     }
+    },
+    {
+     "type": "TAG"
+    },
+    {
+     "type": "LAG"
+    },
+    {
+     "type": "Nit"
+    },
+    {
+     "type": "CallingStation"
+    },
+    {
+     "type": "Maniac"
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0.05,
+    "cap": 150
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "small_blind": 25,
+   "big_blind": 50,
+   "hands": 4000,
+   "chunk_size": 200,
+   "seed": 6500,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "pokerlab/solver/data/blueprint_100.npz"
+      }
+     }
+    },
+    {
+     "type": "TAG"
+    },
+    {
+     "type": "LAG"
+    },
+    {
+     "type": "Nit"
+    },
+    {
+     "type": "CallingStation"
+    },
+    {
+     "type": "Maniac"
+    }
+   ]
+  }
+ ]
+}
