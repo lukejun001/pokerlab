@@ -38,6 +38,7 @@ from pokerlab.solver.street import DECISION, LEAF, BulkSolver, FlatTree, Sizing,
 # one raise halve what our turn play gives a perfect opponent (1.66 to 1.03% of the pot on 24 spots), for 1.3 times the work.
 RIVER_SIZING = Sizing(bets=(0.75,), raises=(1.0,), max_raises=2, all_in=False)
 DTYPE = np.float32  # river arrays: half the memory traffic; values go back to the turn as float64
+GROUP = 8  # river trees worked through together: few enough for the processor's cache (all 65 of a deep flop at once take twice as long)
 
 _C1 = np.array([c[0] for c in COMBOS])
 _C2 = np.array([c[1] for c in COMBOS])
@@ -88,6 +89,42 @@ class RiverCards:
             self.same.append(same)
 
 
+class RiverTrees(FlatTree):
+    """The river betting under the ends of the turn, and a sweep through it, ``GROUP`` trees at a time. The numbers are the same for
+    any ``GROUP``."""
+
+    def __init__(self, trees: list[StreetTree]) -> None:
+        super().__init__(trees)
+        first = np.append(self.roots, len(self))
+        edges = np.append(np.arange(0, len(trees), GROUP), len(trees))
+        nodes, children, row, term, n_show, rows = first[edges], self.children.copy(), self.row.copy(), [], [], [[0], [0]]
+        for a, b in zip(nodes[:-1], nodes[1:]):  # ids, children and rows count from the start of the group
+            shows, folds = (a + np.flatnonzero(self.kind[a:b] == kind) for kind in (ck.LEAF_KIND, ck.FOLD_KIND))
+            term += [shows - a, folds - a]
+            n_show.append(len(shows))
+            children[self.start[a]:self.start[b - 1] + self.n_act[b - 1]] -= a
+            for q in (0, 1):
+                mine = a + np.flatnonzero(self.player[a:b] == q)
+                row[mine] -= rows[q][-1]
+                rows[q].append(rows[q][-1] + int(self.n_act[mine].sum()))
+        terms = np.append(0, np.cumsum([len(t) for t in term])[1::2])
+        roots = self.roots - np.repeat(nodes[:-1], np.diff(edges))
+        self._links = (self.kind, self.player, self.start, self.n_act, children, row)
+        self._groups = roots, np.concatenate(term), edges, nodes, terms, np.array(n_show), np.array(rows)
+        self._most = [int(np.diff(x).max()) for x in (nodes, rows[0], rows[1], terms)]
+        self._bets = tuple(self.bets[:, q].copy() for q in (0, 1))
+
+    def sweep(self, p: int, mode: int, schedule: tuple[float, float], river: RiverCards, reach_p: np.ndarray, reach_o: np.ndarray,
+              regrets, sums, cards: slice = slice(None)) -> np.ndarray:
+        """Values for ``p`` at the root of every tree, summed over ``cards``: (trees, hands). In ``TRAIN`` mode ``regrets`` and ``sums`` learn."""
+        o, r, (nodes, *rows, terms) = 1 - p, river, self._most
+        size = (rows[p] + 2 * nodes + 2 * terms) * reach_p.shape[1] + (rows[o] + nodes + terms) * reach_o.shape[1]
+        by_card = (r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o], r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p])
+        return ck.river_pass(*self._links, self.folder, self.won, self._bets[p], *self._groups, p, mode, *schedule,
+                             *(x[cards] for x in by_card), reach_p, reach_o,
+                             *(x[cards] for x in (regrets[p], regrets[o], sums[p], sums[o])), cores.scratch(size))
+
+
 def check_down(river: RiverCards, payoffs) -> tuple[np.ndarray, np.ndarray]:
     """What a sample of river cards gets wrong when both players check it down: the exact equity (``payoffs.ev``) less the
     sample's, for every pair of hands, per player. Added to the sampled values it takes most of the luck of the sample out."""
@@ -128,10 +165,7 @@ class LookaheadSolver(BulkSolver):
             behind = (stacks[0] - b[0], stacks[1] - b[1])
             self.subtrees[i] = build_street(tree.pot + b[0] + b[1], (0.0, 0.0), behind, 0, river_sizing, tree.big_blind,
                                             rake=tree.rake)
-        self.sub = sub = FlatTree(list(self.subtrees.values()))
-        showdowns = np.flatnonzero(sub.kind == ck.LEAF_KIND)
-        self._sub_terms = np.concatenate([showdowns, np.flatnonzero(sub.kind == ck.FOLD_KIND)])
-        self._sub_shows = len(showdowns)
+        self.sub = sub = RiverTrees(list(self.subtrees.values())) if self.subtrees else FlatTree([])
         k = len(self.cards)
         # (cards, action rows, hands in that card's strength order)
         self._sub_regrets = tuple(np.zeros((k, sub.rows[p], len(self.ranges[p])), DTYPE) for p in (0, 1))
@@ -146,14 +180,10 @@ class LookaheadSolver(BulkSolver):
 
     def _river_pass(self, p: int, reach_o: np.ndarray, reach_p: np.ndarray, mode: int) -> np.ndarray:
         """Values of all turn leaves for ``p`` (rows as in ``self.leaves``): one sweep through every river."""
-        o, sub, r = 1 - p, self.sub, self.river
-        bets, schedule = sub.bets[:, p].copy(), self._schedule()
-        by_card = (r.count[p], r.count[o], r.live[p], r.live[o], r.rank[p], r.rank[o], r.c1[p], r.c2[p], r.c1[o], r.c2[o], r.same[p])
-        play = (self._sub_regrets[p], self._sub_regrets[o], self._sub_sums[p], self._sub_sums[o])
+        schedule = self._schedule()
 
         def sweep(cards: slice) -> np.ndarray:
-            return ck.river_pass(*sub.links, sub.folder, sub.won, bets, sub.roots, self._sub_terms, self._sub_shows, p, mode, *schedule,
-                                 *(x[cards] for x in by_card), reach_p, reach_o, *(x[cards] for x in play))
+            return self.sub.sweep(p, mode, schedule, self.river, reach_p, reach_o, self._sub_regrets, self._sub_sums, cards)
 
         k = len(self.cards)
         if cores.busy():
