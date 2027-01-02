@@ -1,0 +1,336 @@
+{
+ "name": "stored-strategies",
+ "configs": [
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6400,
+   "hands": 20000,
+   "chunk_size": 500,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "200 groups 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "200 groups 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "200 groups 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6400,
+   "hands": 20000,
+   "chunk_size": 500,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "80 groups 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "80 groups 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "80 groups 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "today 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6400,
+   "hands": 20000,
+   "chunk_size": 500,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "200 groups 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "200 groups 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "200 groups 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "80 groups 0",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "80 groups 1",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "Experimental",
+     "id": "80 groups 2",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6500,
+   "hands": 4000,
+   "chunk_size": 200,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {}
+     }
+    },
+    {
+     "type": "TAG"
+    },
+    {
+     "type": "LAG"
+    },
+    {
+     "type": "Nit"
+    },
+    {
+     "type": "CallingStation"
+    },
+    {
+     "type": "Maniac"
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6500,
+   "hands": 4000,
+   "chunk_size": 200,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_200.npz"
+      }
+     }
+    },
+    {
+     "type": "TAG"
+    },
+    {
+     "type": "LAG"
+    },
+    {
+     "type": "Nit"
+    },
+    {
+     "type": "CallingStation"
+    },
+    {
+     "type": "Maniac"
+    }
+   ]
+  },
+  {
+   "players": 6,
+   "starting_stack_bb": 100,
+   "rake": {
+    "percentage": 0,
+    "cap": null
+   },
+   "duplicate": true,
+   "luck_adjust": "choices",
+   "seed": 6500,
+   "hands": 4000,
+   "chunk_size": 200,
+   "lineup": [
+    {
+     "type": "Experimental",
+     "id": "Hero",
+     "params": {
+      "strategy": "blueprint",
+      "strategy_params": {
+       "path": "experiments/mac4/out/blueprint_80.npz"
+      }
+     }
+    },
+    {
+     "type": "TAG"
+    },
+    {
+     "type": "LAG"
+    },
+    {
+     "type": "Nit"
+    },
+    {
+     "type": "CallingStation"
+    },
+    {
+     "type": "Maniac"
+    }
+   ]
+  }
+ ]
+}
