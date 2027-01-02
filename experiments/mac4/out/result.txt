@@ -1,0 +1,11 @@
+200 groups against today, three seats each: -0.16 +- 0.54 bb/100 (-0.3 SE, 40 blocks)
+80 groups against today, three seats each: -0.04 +- 0.39 bb/100 (-0.1 SE, 40 blocks)
+200 groups against 80 groups, three seats each: -0.34 +- 0.57 bb/100 (-0.6 SE, 40 blocks)
+today against the five built-in opponents: +79.8 bb/100
+200 groups against the five built-in opponents: +82.8 bb/100
+80 groups against the five built-in opponents: +81.4 bb/100
+   200 groups minus today: +2.9 +- 5.5
+   80 groups minus today: +1.6 +- 7.7
+candidate: 80 groups; ahead of today's by more than 2 SE: False; not behind against the built-in ones: True
+verdict: today's stays
+problems 0
