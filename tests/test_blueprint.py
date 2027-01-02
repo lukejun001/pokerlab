@@ -237,7 +237,7 @@ def test_a_strategy_brings_its_own_number_of_hand_groups(tmp_path, monkeypatch):
 def _table_of(seats, script, strategy):
     """What the stored strategy would do at every decision of a hand played by ``script``: {position from the blinds: action}."""
     from pokerlab.agents.base import Agent
-    from pokerlab.strategies.base import check_or_call, check_or_fold, raise_to
+    from pokerlab.agents.heuristics import check_or_call, check_or_fold, raise_to
 
     config = SimulationConfig(players=seats, rake={"percentage": 0, "cap": None}, lineup=[{"type": "TAG"}] * 2)
     game, seen = config.game_info(), []
