@@ -1,0 +1,13 @@
+How much can a perfect opponent win from us over whole six-handed hands? Asked for by the owner, 1 January 2027: "test this bot from start to finish ... make sure the possible damage is limited overall".
+Fixed 1 January 2027, 22:25, before the first of these spots was solved (trial: spot 900, does not count).
+Known before: whole_hand.py on 21 spots from a two-player preflop game, percent of the pot over flop, turn and river: today 3.13 +- 0.42, with longer flops and the gate on the turn 1.45 +- 0.24.
+ - whole_six.py: hands dealt and played before the flop by the stored six-handed strategy (six_spots.py), 100bb, no rake. Flops with two players, drawn in proportion to the money in the pot. Real pot, stacks, ranges.
+   A perfect opponent who knows all our answers plays flop, turn and river as well as possible, with the bet sizes the bot knows. Cost = what it wins less what we win in its place, mean of both seats.
+ - Damage in bb per 100 hands = percent of the pot x 1.167 (a player's two-player flop pots: 116.7 bb per 100 hands, 30,000 hands). It assumes that every opponent is perfect; for one perfect opponent it is what that one wins.
+ - Ways: today; longer flops with the gate on the turn.
+ - Spots 1-32 in a small world (2 turn cards, 3 rivers each). The small world hides part of the step from flop to turn (the flop solve knows both turn cards). So spots 1-8 again in a larger one (6 turn cards, 4 rivers each).
+   Level = mean of the 32 plus the mean paired difference of the 8; its error from both parts.
+ - "Limited", for each way apart: the upper end of the 95 percent interval of the level is at most 5 bb/100 (a fifth of the 25 that folding every hand costs), and no spot costs more than 15 percent of its pot, in either world.
+ - Reported next to it, without a verdict, since no exact calculation exists: before the flop (the trained attacker in the simplified game, +1.7 +- 0.3 bb/100, a lower bound), pots with three players (19 bb of a player's pots per 100
+   hands; turn and river measured in three3.py, their flops not), attackers that play whole hands at the table (lbr).
+ - Not covered: bet sizes the bot does not know, other stacks than 100bb, rake. No extra rounds. The choice between the ways stays with whole_hand_rule.txt.

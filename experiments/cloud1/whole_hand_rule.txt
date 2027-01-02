@@ -1,0 +1,10 @@
+A whole heads-up hand from the flop on, as we play it at the table. Fixed 1 January 2027, 09:30, before the first of these spots was solved (the script was tried on 5000 and 5003, which do not count).
+whole_hand.py: percent of the pot on the flop that a perfect opponent, who knows all our answers, wins from us on flop, turn and river, less what we win there against ourselves; mean of both seats, no rake.
+ - Ways: today (the default); thorough, but today's flop (thorough=true as it was until 31 December, and again from now on); thorough with longer flops and nothing else (on main this morning, 992e43e); that with the gate on the
+   turn (thorough=true&turn_gate=true).
+ - Spots: 3000-3023, 24 of them, 2 turn cards with 3 rivers each, the same for everybody.
+ - Question 1: does the gate with the longer flops belong into thorough=true? Yes, if it is better than "thorough, but today's flop" by more than two standard errors of the paired difference AND the test from flop to turn
+   (flopturn_gate_rule.txt) has confirmed it too. This test cannot show that the gate's promise rests on two river cards at the table; that one can.
+ - Question 2: were the longer flops without the gate worse than before? Only reported, they are taken out either way.
+ - The figures of "today" and of the best way are reported as how far heads-up play from the flop on is from unbeatable, with what the small world leaves out (docstring).
+ - No extra rounds.
