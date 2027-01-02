@@ -198,6 +198,24 @@ def test_thorough_takes_longer_over_turns_and_rivers_with_three_players(monkeypa
     assert {(3, 3), (4, 3), (5, 3)} <= {s[:2] for s in seen} and any(s[1] == 4 for s in seen)
 
 
+@pytest.mark.parametrize("thorough", [False, True])
+def test_thorough_solves_flops_with_five_and_six_players_too(monkeypatch, thorough):
+    from pokerlab.strategies import blueprint, multiway as play
+
+    class Noted(blueprint.EquityStrategy):
+        def decide(self, obs):
+            ruled.append((obs.street, len(play.MultiwayPlay._players(obs, obs.street))))
+            return super().decide(obs)
+
+    ruled, small = [], MultiSizing(bets=(0.7,), raises=(), max_raises=1, all_in=0.7, closed=True)
+    monkeypatch.setattr(blueprint, "EquityStrategy", Noted)
+    monkeypatch.setattr(play, "LONG", {})
+    monkeypatch.setattr(play, "sizing", lambda street, players: small)
+    _play_multiway_pots(1, **({"multiway_thorough": True} if thorough else {}))
+    after = {players for street, players in ruled if street > 0}
+    assert not after if thorough else after and after <= {5, 6}  # as many as began the street
+
+
 def _play_multiway_pots(street, **more):
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])

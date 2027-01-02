@@ -20,6 +20,8 @@ With ``gate`` a river also reckons with hands the others should not hold after t
 they come along if the river pays them more than our turn solution did. Also where the third player folded on the turn.
 
 With ``thorough`` turns and rivers with three players are solved for longer, and turns tell more hands apart on the river (``LONG``).
+Flops with three expect a raise and an all-in on the turn (``expected``). Flops with five or six players are then solved as well,
+instead of played by simple rules; with wide ranges that takes up to 20 seconds with five and up to 90 with six on one core.
 """
 
 from __future__ import annotations
@@ -48,16 +50,17 @@ def sizing(street: int, players: int) -> MultiSizing:
     return MultiSizing(bets=(0.5, 1.0) if street == Street.RIVER else (0.65,))
 
 
-def expected(street: int, players: int) -> MultiSizing:
-    """The betting a solve expects on the next street. Measured on the turn only; with four players a raise takes too long."""
-    return NEXT_RAISED if street == Street.TURN and players == 3 else NEXT
+def expected(street: int, players: int, thorough: bool = False) -> MultiSizing:
+    """The betting a solve expects on the next street. With three players on the flop a raise plays better too (it gives up 5.0% of the pot
+    instead of 6.5%, measured heads-up), but takes 2.1 times as long: only with ``thorough``. With four players it takes up to 4.5 times as long."""
+    return NEXT_RAISED if players == 3 and (thorough or street == Street.TURN) else NEXT
 
 
 class MultiwayPlay:
-    def __init__(self, table, iterations: int = 60, max_players: int = 4, ahead: bool = True, gate: float = 0.0,
+    def __init__(self, table, iterations: int = 60, max_players: int | None = None, ahead: bool = True, gate: float = 0.0,
                  thorough: bool = False) -> None:
         self.table = table  # the BlueprintStrategy that asks
-        self.iterations, self.max_players, self.ahead = iterations, max_players, ahead
+        self.iterations, self.max_players, self.ahead = iterations, max_players or (6 if thorough else 4), ahead
         self.thorough = thorough
         self.hand_id: int | None = None
         self.known: dict[int, dict[int, np.ndarray]] = {}  # street -> range of each seat at its start
@@ -166,7 +169,7 @@ class MultiwayPlay:
         path = self._path(obs, street, seats, paid)
         first = path[0][0] if path else seats.index(obs.seat)
         ahead = self.ahead and street < Street.RIVER
-        options = {"next_sizing": expected(street, len(seats))} if ahead else {}
+        options = {"next_sizing": expected(street, len(seats), self.thorough)} if ahead else {}
         rounds, groups = self.iterations, None
         if self.thorough and len(seats) == 3:
             rounds, groups = LONG.get(street, (rounds, groups))

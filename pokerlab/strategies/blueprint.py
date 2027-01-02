@@ -28,7 +28,7 @@ With ``multiway=S`` pots with three or four players are solved live too
 (``strategies.multiway``), from street ``S`` on (1 flop, 2 turn, 3 river) and wherever
 the tree has no answer. That is off here (0) and on from the flop in ``exploit``.
 ``multiway_ahead=false`` makes those solves expect no betting on later streets, ``multiway_thorough=true``
-takes more time for them.
+takes more time for them and solves flops with five and six players too.
 
     blueprint?exploit=true
     blueprint?path=results/my_blueprint.npz

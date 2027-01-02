@@ -172,6 +172,7 @@ def test_three_players_on_the_turn_expect_a_raise_on_the_river():
     from pokerlab.strategies.multiway import expected
 
     assert [expected(street, players) for street, players in ((2, 3), (2, 4), (1, 3))] == [NEXT_RAISED, NEXT, NEXT]
+    assert [expected(street, players, thorough=True) for street, players in ((2, 3), (2, 4), (1, 3), (1, 4))] == [NEXT_RAISED, NEXT, NEXT_RAISED, NEXT]
     ranges = [some_range(k, 60) for k in range(3)]
     most = {}
     for menu in (NEXT, NEXT_RAISED):
