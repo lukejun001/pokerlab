@@ -1,0 +1,3 @@
+yardstick gap 0.02, 98s
+now: 16 turns, 60 iterations: 0.47 (4.1s), 349s
+new weighting, 24 turns: 0.34 (5.9s), 543s

@@ -1,0 +1,4 @@
+24 spots, percent of the pot
+  now: 16 turns, 60 iterations      1.65 +- 0.18      5.6s (1.0x)
+  new weighting, 24 turns           1.27 +- 0.15      8.8s (1.6x)   better than the first by +0.38 +- 0.09
+verdict: new weighting, 24 turns replaces today's way
