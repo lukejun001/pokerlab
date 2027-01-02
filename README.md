@@ -809,7 +809,11 @@ training deals), as the difference from `EquityStrategy`:
 The last row is a separate match on other deals with 100-hand sessions; the
 others forget their opponents every 10 hands. More training is not the
 bottleneck: 402 million deals beat 160 million by 1.0 +/- 0.4 bb/100 inside the
-simplified game.
+simplified game. Nor are finer groups of hands: in matches fixed first (January 2027,
+120,000 hands each, three seats against three), a strategy with 200 groups instead of
+80 and 3.6 billion deals scored -0.2 +/- 1.1 bb/100 against the stored one, and 80
+groups with 1.2 billion deals 0.0 +/- 0.8. The stored one stays. (Such a match does
+not show which of them is harder to exploit.)
 
 Reading opponents is what makes the difference. In that match, on the same
 deals, live solving without it scored -25.7 +/- 22.5 relative to
