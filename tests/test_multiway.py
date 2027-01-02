@@ -216,6 +216,17 @@ def test_thorough_solves_flops_with_five_and_six_players_too(monkeypatch, thorou
     assert not after if thorough else after and after <= {5, 6}  # as many as began the street
 
 
+@pytest.mark.parametrize("options, strong, gate", [
+    ({}, False, 0.0), ({"thorough": True}, True, 1.0), ({"thorough": True, "gate": 0.0}, True, 0.0),
+    ({"thorough": True, "multiway_thorough": False, "multiway_gate": 0.5}, False, 0.5), ({"multiway_gate": 1.0}, False, 1.0)])
+@pytest.mark.parametrize("kind", ["exploit", "adaptive"])
+def test_thorough_is_one_switch_for_pots_of_every_size(kind, options, strong, gate):
+    hero = create_agent("Experimental", "Hero", 3, {"strategy": kind, "strategy_params": options}).strategy
+    table = hero._blueprint(6)
+    assert (table.live.thorough, table.live.gate, table.live.max_players) == (strong, gate, 6 if strong else 4)
+    assert table.search.long_flop == bool(options.get("thorough") and options.get("gate", True))
+
+
 def _play_multiway_pots(street, **more):
     config = SimulationConfig(players=6, rake={"percentage": 0, "cap": None},
                               lineup=[{"type": "Experimental", "id": "Hero"}, {"type": "TAG"}])
