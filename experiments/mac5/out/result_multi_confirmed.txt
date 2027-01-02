@@ -1,0 +1,4 @@
+24 spots, percent of the pot
+  now: one bet                      6.49 +- 1.04      0.3s (1.0x)
+  bet, raise, all-in to 3 pots      4.97 +- 1.03      0.3s (1.1x)   better than the first by +1.52 +- 0.19
+verdict: bet, raise, all-in to 3 pots replaces today's way
