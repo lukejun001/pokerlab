@@ -1,4 +1,4 @@
-"""Plays the six-handed blueprint (``solver.blueprint``) at tables of three to six players.
+"""Plays the six-handed blueprint (``solver.blueprint``) at tables of three to nine players (see ``Line._left_out`` for more than six).
 
 The real hand is followed through the blueprint's betting tree. Bets are
 compared as fractions of the pot; a size the tree does not have becomes the
@@ -145,17 +145,35 @@ class Line:
         self.extra: set[int] = set()  # callers the tree has no room for, treated as folded
         size = len(obs.stacks)
         seats = sorted(obs.seat_positions, key=lambda s: (s - obs.button_seat - 1) % size)
+        history = [a for a in obs.history if a.street <= (Street.PREFLOP if preflop else last)]
+        places = blueprint.tree.paid.shape[1]
+        if len(seats) > places:
+            left_out = self._left_out(obs, seats[2:], len(seats) - places)
+            seats, history = [s for s in seats if s not in left_out], [a for a in history if a.seat not in left_out]
+        self.history = tuple(history)  # what the seats with a place have done
         n = len(seats)
-        if not 3 <= n <= 6:
+        if not 3 <= n <= places:
             self.broken = "table size"
             return
-        self.place = {s: 4 + k if k < 2 else 3 - (n - 1 - k) for k, s in enumerate(seats)}
-        self.absent = set(range(6)) - set(self.place.values())
+        self.place = {s: 4 + k if k < 2 else (3 - (n - 1 - k)) % places for k, s in enumerate(seats)}
+        self.absent = set(range(places)) - set(self.place.values())
         self.path: list[tuple[int, int]] = []  # (node, edge) of every action followed
         # The first raise the tree has nothing similar to: (its index in the history, length of ``path`` before it).
         self.odd: tuple[int, int] | None = None
         self.first: tuple[int, int] | None = None  # the same for the first raise of all
-        self._follow(obs, seats, [a for a in obs.history if a.street <= (Street.PREFLOP if preflop else last)])
+        self._follow(obs, seats, history)
+
+    @staticmethod
+    def _left_out(obs: Observation, early: list[int], surplus: int) -> set[int]:
+        """At a bigger table than was solved: ``surplus`` seats to treat as if they were not there. Folding without having paid
+        anything leaves the others the smaller table they have then. If too few have folded yet, we take some of those still
+        to act for folded as well, which plays our early seats a little too loosely. ``early``: all but the blinds, first to act first."""
+        before = [a for a in obs.history if a.street == Street.PREFLOP]
+        acted, paid = {a.seat for a in before}, {a.seat for a in before if a.type is not ActionType.FOLD}
+        gone = [s for s in early if s in acted - paid]
+        waiting = [s for s in early if s not in acted and s != obs.seat]
+        out = (gone + waiting)[:surplus]
+        return set(out) if len(out) == surplus else set()
 
     def _take(self, edge: int) -> None:
         self.path.append((self.node, edge))
@@ -241,7 +259,7 @@ class Line:
     def reach(self, steps: int) -> np.ndarray:
         """``(places, classes)``: how each player's own first actions, up to ``steps`` in the path, thin its range."""
         tree = self.blueprint.tree
-        out = np.ones((6, self.blueprint.buckets[0]))
+        out = np.ones((tree.paid.shape[1], self.blueprint.buckets[0]))
         for node, edge in self.path[:steps]:
             p = tree.player[node]
             if p not in self.absent and p not in {self.place[s] for s in self.extra}:
@@ -330,7 +348,7 @@ class BlueprintStrategy(Strategy):
 
     def _plan(self, obs: Observation, line: Line) -> Plan | None:
         """The hand solved with its real preflop sizes, if a raise in it calls for that."""
-        if not self.resolve or line.odd is None or obs.history[line.odd[0]].street != Street.PREFLOP:
+        if not self.resolve or line.odd is None or line.history[line.odd[0]].street != Street.PREFLOP:
             return None
         root, steps = line.odd
         hand, plans = self._hand(obs, line, root), self.blueprint.plans
@@ -353,7 +371,7 @@ class BlueprintStrategy(Strategy):
         bets, history = {s: 0.0 for s in line.place}, []
         for s, p in line.place.items():
             bets[s] = {4: obs.game.small_blind, 5: bb}.get(p, 0)
-        for a in obs.history:
+        for a in line.history:
             if a.street != Street.PREFLOP:
                 break
             if a.type is ActionType.CALL:
@@ -362,7 +380,7 @@ class BlueprintStrategy(Strategy):
                 bets[a.seat] = a.amount
             history.append((line.place[a.seat], names[a.type], round(bets[a.seat] / bb, 3)))
         spent = committed(obs)
-        stacks = [0.0] * 6
+        stacks = [0.0] * self.blueprint.tree.paid.shape[1]
         for s, p in line.place.items():
             stacks[p] = round((obs.stacks[s] + spent[s]) / bb, 3)
         return Hand(tuple(stacks), tuple(history), root, (obs.game.small_blind / bb, 1.0),
@@ -382,7 +400,7 @@ class BlueprintStrategy(Strategy):
         if key not in self.read_plans:
             if len(self.read_plans) > 2000:
                 self.read_plans.clear()
-            spent = dict(zip(line.place.values(), (0.0,) * 6)) | {p: to for p, _, to in hand.history}
+            spent = dict.fromkeys(line.place.values(), 0.0) | {p: to for p, _, to in hand.history}
             for p, blind in zip((4, 5), hand.blinds):
                 spent[p] = max(spent.get(p, 0.0), blind)
             try:

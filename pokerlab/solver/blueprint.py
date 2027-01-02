@@ -19,7 +19,8 @@ Threads share the regret tables without locks; the rare lost update is noise.
 With ``--rake 0.05 --rake-cap 3`` the house takes 5% of every pot that saw a flop, 3 big blinds at most, so the
 strategy learns which small edges a raked table no longer pays for.
 
-Train with ``python -m pokerlab.solver.blueprint --minutes 60 --out FILE``.
+Train with ``python -m pokerlab.solver.blueprint --minutes 60 --out FILE``. ``--seats 9`` learns tables of up to nine: the same
+game with three more seats that act first, and about four times as many situations.
 
 ``--attack BLUEPRINT`` trains an attacker instead: every seat learns, on its own,
 the best response to five players who keep playing that finished blueprint. What
@@ -45,8 +46,9 @@ from pokerlab.solver.compiled import _score7
 from pokerlab.solver.ranges import _CARD1, _CARD2
 from pokerlab.solver.street import Rake
 
-N = 6  # UTG HJ CO BTN SB BB
-POSTFLOP_ORDER = (4, 5, 0, 1, 2, 3)
+# Seats go round the table: 0 to 3 are UTG, HJ, CO and BTN of a table of six, 4 and 5 the blinds, and 6, 7 and 8 the seats a
+# table of nine has before those. So a smaller table is the bigger one after its first seats have folded.
+SB, BB = 4, 5
 FOLD, CALL, RAISE = 0, 1, 2  # CALL includes checking
 FOLDED_OUT, SHOWDOWN = -1, -2  # ``player`` of terminal nodes
 ALL_IN = 1000.0  # a bet size meaning the whole stack
@@ -84,6 +86,11 @@ class GameSpec:
             spec[name] = tuple(Sizes(tuple(s["bets"]), tuple(s["raises"]), s["limit"]) for s in spec[name])
         return cls(**{**spec, "seats": tuple(spec["seats"])})
 
+    @property
+    def places(self) -> int:
+        """Seats in the arrays: six, or as many as the highest seat needs."""
+        return max(6, max(self.seats) + 1)
+
 
 class Tree:
     """Flat betting tree. ``paid[i, p]`` is what seat ``p`` has put in at node ``i``, in big blinds."""
@@ -98,7 +105,8 @@ class Tree:
     def build(cls, spec: GameSpec) -> Tree:
         player, street, live_, paid, count = [], [], [], [], []
         edges: list[list[tuple[int, float, int]]] = []
-        stack = spec.stack
+        stack, N = spec.stack, spec.places
+        postflop_order = tuple((SB + k) % N for k in range(N))
 
         def new(p, st, live, bets) -> int:
             player.append(p)
@@ -116,7 +124,7 @@ class Tree:
             if p is None:
                 if level >= stack:
                     return new(SHOWDOWN, 0, live, bets)
-                return postflop(1, 0, tuple(q for q in POSTFLOP_ORDER if q in live), bets, level, 0, frozenset())
+                return postflop(1, 0, tuple(q for q in postflop_order if q in live), bets, level, 0, frozenset())
             me = new(p, 0, live, bets)
             put = lambda v: bets[:p] + (v,) + bets[p + 1:]
             nxt, joined = (p + 1) % N, involved | {p}
@@ -124,19 +132,19 @@ class Tree:
                 edges[me].append((FOLD, bets[p], preflop(nxt, live - {p}, bets, raises, acted, involved)))
             room = len(joined) <= spec.max_players
             if raises == 0:
-                can_call = p == 5 or (spec.limps and room and (not involved or p == 4))
+                can_call = p == BB or (spec.limps and room and (not involved or p == SB))
             else:
                 can_call = room and (raises == 1 or p in involved)
-            if spec.preflop_jam_only and raises == 0 and p != 5:
+            if spec.preflop_jam_only and raises == 0 and p != BB:
                 can_call = False
             if can_call:
                 edges[me].append((CALL, level, preflop(nxt, live, put(level), raises, acted | {p}, joined)))
             if level < stack and raises < spec.preflop_raises:
                 callers = sum(bets[q] == level for q in involved)
                 if raises == 0:
-                    to = (3.0 if p >= 4 else 2.5) + len(involved)
+                    to = (3.0 if p in (SB, BB) else 2.5) + len(involved)
                 elif raises == 1:
-                    to = level * (4 if p >= 4 else 3) + max(0, callers - 1) * level
+                    to = level * (4 if p in (SB, BB) else 3) + max(0, callers - 1) * level
                 else:
                     to = level * 2.3
                 if raises >= spec.preflop_raises - 1 or to > 0.45 * stack or spec.preflop_jam_only:
@@ -176,12 +184,12 @@ class Tree:
                         edges[me].append((RAISE, to, child))
             return me
 
-        blinds = tuple({4: 0.5, 5: 1.0}.get(q, 0.0) for q in range(N))
-        preflop(0, frozenset(spec.seats), blinds, 0, frozenset(), frozenset())
+        blinds = tuple({SB: 0.5, BB: 1.0}.get(q, 0.0) for q in range(N))
+        preflop((BB + 1) % N, frozenset(spec.seats), blinds, 0, frozenset(), frozenset())
         count = np.array([len(e) for e in edges], np.int32)
         flat = [x for e in edges for x in e]
         return cls(
-            player=np.array(player, np.int8), street=np.array(street, np.int8), live=np.array(live_, np.uint8),
+            player=np.array(player, np.int8), street=np.array(street, np.int8), live=np.array(live_, np.uint8 if N <= 8 else np.uint16),
             paid=np.array(paid, np.float32), start=np.concatenate([[0], np.cumsum(count)[:-1]]).astype(np.int64),
             count=count, child=np.array([x[2] for x in flat], np.int32),
             action=np.array([x[0] for x in flat], np.int8), to=np.array([x[1] for x in flat], np.float32))
@@ -238,7 +246,7 @@ def _deal(cards, flop, pre_b, flop_b, turn_b, river_b, bucket, strength):
     for c in cards[k]:
         used[c] = True
     counts, suits, suit_counts = np.zeros(13, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64)
-    for p in range(N):
+    for p in range(len(strength)):
         while True:
             a = np.random.randint(52)
             if not used[a]:
@@ -274,7 +282,7 @@ def _payoff(player, live, pot, paid, strength, p):
     if player == FOLDED_OUT:
         return pot - paid[p]
     best, winners = np.int64(-1), 0
-    for q in range(N):
+    for q in range(len(strength)):
         if (live >> q) & 1:
             if strength[q] > best:
                 best, winners = strength[q], 1
@@ -342,6 +350,7 @@ def _walk(i, p, player, street, live, paid, won, start, count, child, offset, re
 def _train(seed, deals, seats, player, street, live, paid, won, start, count, child, offset, regrets, sums, rivals,
            cards, flop, pre_b, flop_b, turn_b, river_b):
     np.random.seed(seed)
+    N = paid.shape[1]
     bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
     work = np.empty((64, 2, 4), np.float32)
     for _ in range(deals):
@@ -356,6 +365,7 @@ def _play(seed, deals, player, street, live, paid, won, start, count, child, off
           pre_b, flop_b, turn_b, river_b):
     """Average result per deal of each seat when seat ``p`` plays ``tables[p]`` (sampled actions), and its spread."""
     np.random.seed(seed)
+    N = paid.shape[1]
     bucket, strength = np.empty((4, N), np.uint8), np.empty(N, np.int64)
     total, square = np.zeros(N), np.zeros(N)
     probs = np.empty(4, np.float32)
@@ -465,9 +475,9 @@ class Trainer:
 
 
 class Attacker(Trainer):
-    """Best response to a finished blueprint, learned for all six seats at once.
+    """Best response to a finished blueprint, learned for all seats at once.
 
-    Each seat trains against five players who never deviate from the blueprint, so the seats
+    Each seat trains against players who never deviate from the blueprint, so the seats
     do not affect each other. It starts out playing the blueprint itself (``prior`` big blinds of
     regret), but a few noisy deals outweigh that in rare spots, so a short run loses to the blueprint.
     ``start_from`` the blueprint's own checkpoint avoids most of it. ``floor`` is the player's
@@ -502,6 +512,7 @@ class Attacker(Trainer):
 
     def winnings(self, deals: int, threads: int, seed: int = 1) -> tuple[np.ndarray, np.ndarray]:
         """What the attacker wins from each seat in big blinds a deal, and the 95% errors."""
+        N = self.spec.places
         mean, error = np.zeros(N), np.zeros(N)
         target, mine = self.target.astype(np.float32), self.regrets
         for p in self.spec.seats:
@@ -546,6 +557,7 @@ def main() -> None:
     parser.add_argument("--minutes", type=float, default=60)
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--max-players", type=int, default=3)
+    parser.add_argument("--seats", type=int, default=6, choices=range(6, 10), help="the biggest table it is for")
     parser.add_argument("--stack", type=float, default=100, help="depth in big blinds")
     parser.add_argument("--preflop-raises", type=int, default=4, help="the last one is all-in; deep stacks need more")
     parser.add_argument("--batch", type=int, default=2_000_000)
@@ -561,7 +573,7 @@ def main() -> None:
     args = parser.parse_args()
     t = time.time()
     trainer = Attacker(args.attack, None) if args.attack else Trainer(
-        GameSpec(stack=args.stack, max_players=args.max_players, preflop_raises=args.preflop_raises,
+        GameSpec(stack=args.stack, max_players=args.max_players, seats=tuple(range(args.seats)), preflop_raises=args.preflop_raises,
                  rake=args.rake, rake_cap=args.rake_cap), None, buckets=args.buckets)
     if args.checkpoint and args.checkpoint.exists():
         trainer.resume(args.checkpoint)
@@ -581,7 +593,7 @@ def main() -> None:
         if trainer.batches % 10 == 1:
             opens = trainer.strategy(0) @ np.eye(trainer.tree.count[0])
             combos = np.bincount(ab.preflop_buckets())
-            print(f"{(time.time() - begin) / 60:.0f} min, {trainer.deals / 1e6:.0f}M deals, UTG fold/limp/raise "
+            print(f"{(time.time() - begin) / 60:.0f} min, {trainer.deals / 1e6:.0f}M deals, first to act fold/limp/raise "
                   f"{np.round(100 * combos @ opens / combos.sum(), 1)}", flush=True)
         if time.time() - saved > 1200:
             store()

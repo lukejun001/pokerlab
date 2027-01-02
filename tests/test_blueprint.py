@@ -1,7 +1,12 @@
+import random
+
 import numpy as np
 import pytest
 
+from pokerlab.agents import create_agent
 from pokerlab.engine.cards import parse_cards
+from pokerlab.engine.game import play_hand
+from pokerlab.engine.rake import make_rake_function
 from pokerlab.simulation.configurations import SimulationConfig
 from pokerlab.simulation.controller import run_chunk
 from pokerlab.solver import abstraction as ab
@@ -227,3 +232,90 @@ def test_a_strategy_brings_its_own_number_of_hand_groups(tmp_path, monkeypatch):
     played = run_chunk(config, 0, 0, 40)
     assert not played.stats.table.error_samples
     assert sum(v for k, v in played.diagnostics["Hero"].items() if k.startswith("blueprint ")) > 20
+
+
+def _table_of(seats, script, strategy):
+    """What the stored strategy would do at every decision of a hand played by ``script``: {position from the blinds: action}."""
+    from pokerlab.agents.base import Agent
+    from pokerlab.strategies.base import check_or_call, check_or_fold, raise_to
+
+    config = SimulationConfig(players=seats, rake={"percentage": 0, "cap": None}, lineup=[{"type": "TAG"}] * 2)
+    game, seen = config.game_info(), []
+
+    class Scripted(Agent):
+        def act(self, obs):
+            if obs.street > 0:
+                return check_or_fold(obs)
+            place = (obs.seat - obs.button_seat - 1) % seats  # 0 and 1 are the blinds
+            place = place if place < 2 else place - seats  # -1 is the button
+            seen.append((place, strategy.preflop_policy(obs)))
+            do = script.get(place, "fold")
+            return raise_to(obs, do * obs.big_blind) if not isinstance(do, str) else check_or_call(obs) if do == "call" else check_or_fold(obs)
+
+    play_hand(agents={s: Scripted(f"p{s}", s) for s in range(seats)}, seats=list(range(seats)), button_seat=1, stacks=dict.fromkeys(range(seats), 100 * game.big_blind),
+              game=game, rake_function=make_rake_function(config.rake_config()), deck_rng=random.Random("nine"), hand_id=1, strict=True)
+    return seen
+
+
+@pytest.mark.parametrize("script", [{-2: 2.5, 1: "call"}, {-4: 2.5, -1: 7.5}, {0: 3.0}, {-3: 5.5, 1: "call"}])
+def test_bigger_tables_play_like_six_seats_once_the_early_ones_are_out(script):
+    """Position from the blinds: -1 button to -4, the first to act of six. The early seats at the table of nine fold."""
+    strategy = create_agent("Experimental", "Hero", 1, {"strategy": "blueprint"}).strategy
+    small, big = _table_of(6, script, strategy), _table_of(9, script, strategy)
+    early, later = [x for x in big if x[0] < -4], [x for x in big if x[0] >= -4]
+    assert [p for p, _ in later] == [p for p, _ in small] and len(early) == 3
+    for (_, a), (_, b) in zip(small, later):
+        assert a is not None and np.allclose(a, b)
+    for _, policy in early:  # played like the first seat of six
+        assert np.allclose(policy, small[0][1])
+
+
+def test_an_early_raise_at_a_bigger_table_is_read_as_one_of_the_first_seat():
+    strategy = create_agent("Experimental", "Hero", 1, {"strategy": "blueprint"}).strategy
+    small, big = _table_of(6, {-4: 2.5}, strategy), _table_of(9, {-7: 2.5}, strategy)
+    for place in (-3, -2, -1, 0, 1):
+        assert np.allclose(dict(small)[place], dict(big)[place])
+
+
+def test_a_table_of_nine_is_one_of_six_after_three_folds():
+    small = Tree.build(GameSpec(stack=20, max_players=2))
+    spec = GameSpec(stack=20, max_players=2, seats=tuple(range(9)))
+    big, at = Tree.build(spec), 0
+    assert spec.places == 9 and GameSpec().places == 6 and big.live.dtype == np.uint16 and small.live.dtype == np.uint8
+    for seat in (6, 7, 8):  # the three that act before the first seat of six
+        assert big.player[at] == seat and big.action[big.start[at]] == FOLD
+        at = big.child[big.start[at]]
+    todo = [(0, at)]
+    while todo:
+        a, b = todo.pop()
+        assert (small.player[a], small.street[a], small.live[a], small.count[a]) == (big.player[b], big.street[b], big.live[b], big.count[b])
+        assert (small.paid[a] == big.paid[b][:6]).all() and not big.paid[b][6:].any()
+        for k in range(small.count[a]):
+            x, y = small.start[a] + k, big.start[b] + k
+            assert small.action[x] == big.action[y] and small.to[x] == big.to[y]
+            todo.append((small.child[x], big.child[y]))
+
+
+def test_the_packaged_strategy_still_fits_the_tree_that_is_built():
+    from pokerlab.strategies.blueprint import DEFAULT
+
+    with np.load(DEFAULT) as f:
+        tree = Tree.build(GameSpec.load(str(f["spec"])))
+        for name in Tree.FIELDS:
+            assert getattr(tree, name).dtype == f[name].dtype and (getattr(tree, name) == f[name]).all(), name
+
+
+def test_nine_seats_can_be_trained(boards):
+    trainer = Trainer(GameSpec(stack=10, preflop_jam_only=True, seats=tuple(range(9))), boards, seed=1)
+    for _ in range(12):
+        trainer.batch(20_000, 1)
+    mean, _ = trainer.play([trainer.sums] * 9, 50_000, 1)
+    assert abs(mean.sum()) < 1e-3
+    node, jams = 0, []  # everybody folds: how many hands does each seat go all-in with?
+    combos = np.bincount(ab.preflop_buckets())
+    while trainer.tree.player[node] != 4:
+        edges = range(trainer.tree.start[node], trainer.tree.start[node] + trainer.tree.count[node])
+        jam = next(k for k, e in enumerate(edges) if trainer.tree.action[e] == RAISE)
+        jams.append(float(combos @ trainer.strategy(node)[:, jam] / combos.sum()))
+        node = trainer.tree.child[next(e for e in edges if trainer.tree.action[e] == FOLD)]
+    assert len(jams) == 7 and jams[0] < 0.75 * jams[-1]  # the first of nine is much more careful than the button
